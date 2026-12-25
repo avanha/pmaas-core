@@ -255,10 +255,10 @@ func TestWaitFor(t *testing.T) {
 		t.Error("a wait that ran its course returned false")
 	}
 
-	cancelled, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if waitFor(cancelled, time.Hour) {
+	if waitFor(canceled, time.Hour) {
 		t.Error("a wait for a stopped driver returned true")
 	}
 }
