@@ -438,7 +438,8 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
   absolute instant whatever zone the written value carried. Nothing changes in storage.
 - **Displayed in local time.** The data endpoint sends epoch times (UTC), and the graphs draw them in the viewer's
   browser zone. **(verify)** the uPlot setting for the axis zone (it draws in the browser's zone by default, and has an
-  option for a named one). Text rendered by the server's templates uses the server's local zone, as today.
+  option for a named one). Text rendered by the server's templates uses the server's configured zone (the setting below), as today. Reading
+  the viewer's zone from a cookie was considered and not adopted.
 - **Calendar boundaries are the one place a zone enters a query.** "The day" for the thermometers' high/low and for
   netmon's daily totals is the server's local day, as the live code defines it. For a graph's per-day buckets the
   endpoint takes an optional `tz` (an IANA name from the browser, validated with `time.LoadLocation`), defaulting to
