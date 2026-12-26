@@ -44,17 +44,21 @@ The SPI describes what the caller wants and contains no SQL.
 - The **fields** wanted, named by the tracked struct's own field names, or the `name=` override from the tag.
   dblog maps them to columns, validates them against the entity's schema, and passes values as parameters.
   Callers' strings are never concatenated into SQL.
-- Optional **bucketing** (a duration) with a per-field **aggregate** (min, max, avg, last, count).
+- Optional **bucketing** (a duration, or a calendar day in a named time zone, see 3.2 item 4) with a per-field
+  **aggregate** (min, max, avg, last, count, sum).
 - Calls take a `context.Context`, so a closed browser connection cancels the query.
 - Results are plain immutable data (see the actor-boundary memory). They carry a `Truncated` flag when dblog's
   row cap was hit. Results are slices, not channels.
+- The repo offers these operations, replacing the two stub methods: **as-of**, **range** (with carry-forward and
+  optional bucketing) and **transitions**, all described in 3.2. `GetMostRecentSample()` stays as as-of "now".
 
 Two result shapes, because the two uses differ:
 
 - **State restore returns the entity's own struct.** dblog rebuilds it by reflection from `Schema.DataStructType`
   and the `track` tags. Reflection cannot undo fields that `InsertArgFactoryFn` flattens on insert (netmon's
   address lists are the likely case), so add an optional symmetric restore hook for non-scalar fields. Netmon's
-  address lists are joined with commas, and NULL when empty, which is reversible (3.16). Untagged fields are not stored and cannot be restored.
+  address lists are joined with commas, and NULL when empty, which is reversible (3.16). Untagged fields are not
+  stored and cannot be restored.
 - **Look-back returns a generic series**: a time column plus named value columns. It is not the entity struct,
   since an aggregated bucket is not an entity sample.
 
@@ -72,16 +76,15 @@ Raw rows are unusable for `onchange` columns (mostly NULL), so the reader hides 
    the field's state at the start of the range. A standard SQL window query (`LAG`). It feeds the event timeline
    (3.12), and netmon's "last online/offline event" on restore (the latest transition).
    - Works for any field, for example **IP address changes**: each transition is a new labeled segment holding the
-     value. Netmon's address list is stored as text (`dataType=varchar`) **(verify)** how `InsertArgFactoryFn`
-     flattens it, since the label is whatever text is stored.
+     value. Netmon's address list is stored as comma-joined text (3.16), and that text is the label.
    - Because of the hourly checkpoints (3.3), a non-NULL `onchange` value no longer means it changed. The window must
      compare each non-NULL value with the previous non-NULL value (`LAG` over the rows where the column is not
      NULL), not with the previous row.
 4. **Calendar-day buckets and sums** *(proposed)*: buckets that are fixed durations or **calendar days in a named
-   time zone**, with a sum aggregate. Netmon's daily totals are such a sum per local day, of stored deltas (option 2 in
-   3.16) or of increases computed from consecutive rows with the shared rule (option 1). **Counter increase** from
-   raw rows alone (no uptime) is only a fallback for rows written before the new columns exist; there, a step
-   backwards cannot be told apart from a reset or rollover, so it is skipped and reported.
+   time zone**, with a sum aggregate. Netmon's daily totals are such a sum per local day, of the increases computed
+   from consecutive rows with the shared rule (3.16). **Counter increase** from raw rows alone (no uptime) is only a
+   fallback for rows written before the new columns exist; there, a step backwards cannot be told apart from a
+   reset or rollover, so it is skipped and reported.
 
 ### 3.3 Checkpoint rows (decided)
 
@@ -102,8 +105,9 @@ makes any range start work, and costs a few rows an hour.
   placeholders). It is **not** refactored as part of this work.
 - The reader uses **its own connection(s)** and per-request contexts, never the writer's connection or goroutine, so
   a slow query cannot stall writes. The writer has had deadlock problems before (see the git history).
-- Look-back queries need an index on `lastupdatetime`. Make table creation create it (this is the README's
-  "mark a field as indexed" TODO). **(verify)** that nothing else relies on the id being the only index.
+- Look-back queries need an index on `lastupdatetime`. Make table creation create it, and create it on existing
+  tables too (`CREATE INDEX IF NOT EXISTS` at startup); this is the README's "mark a field as indexed" TODO.
+  **(verify)** that nothing else relies on the id being the only index.
 
 ### 3.5 Restoring state in each plugin
 
@@ -111,7 +115,10 @@ makes any range start work, and costs a few rows an hour.
   local midnight) through the entity's existing update logic. That keeps one source of truth for what counts as a
   high or low, and it recovers the time of each extreme. The thermometers poll every 5 minutes
   (`PollIntervalSeconds: 300`), so a day is about 288 rows and no aggregation is pushed to the database for this.
-  Today's update logic stamps each extreme with the current time; replay needs it to take the sample's own time.
+  Today's update logic stamps each extreme, and the day rollover, with the current time; replay needs it to take the
+  sample's own time.
+- **Wireless thermometers and thermostats** keep the same day extremes, so they restore the same way **(verify)** that
+  all three kinds share the update logic. The thermostat's event markers (3.15) restore with as-of.
 - **Netmon host and interfaces:** not plain replay. See 3.16 for what the code does and the restore plan.
 
 ### 3.6 Entity page and renderer variants
@@ -126,7 +133,8 @@ makes any range start work, and costs a few rows an hour.
 
 ### 3.7 Generic data endpoint and data providers
 
-- Endpoint: `GET /entity/{id}/data?source=<name>&from=..&to=..&maxPoints=..`. It resolves the entity, finds the
+- Endpoint: `GET /entity/{id}/data?source=<name>&from=..&to=..&maxPoints=..[&tz=..]` (`tz` in 3.17). It resolves the
+  entity, finds the
   owning plugin's provider by source name, and returns 404 for an unknown entity or source.
 - Each entity plugin **registers named data sources** for its entities, for example the thermometer's `climate`
   (temperature and humidity) and `signal` (RSSI and battery). A provider is a function from a request to a table.
@@ -134,8 +142,9 @@ makes any range start work, and costs a few rows an hour.
   attributes. A script reads them and fetches the data. Switching the range is just another fetch.
 - Granularity: the client sends a range and a target point count; the provider chooses the bucket size
   (rules in 3.11).
-- Response: **columnar** JSON, a time column plus named value columns with units, nulls for gaps. Timestamps are
-  UTC epoch; the browser formats them in local time. A day's boundaries (for high/low) follow the server's local time.
+- Response: **columnar** JSON, a time column plus named value columns with units, nulls for gaps (a source can
+  instead return events, 3.12). Timestamps are
+  UTC epoch; the browser formats them in its local time (3.17).
 - Safeguards: cap the range, enforce a minimum bucket, and cap the row count, so a bad URL cannot make the
   database scan a year of rows. GET only, read only.
 - The query runs on the request goroutine, not on a plugin goroutine. Providers reach the history repo through the
@@ -153,11 +162,12 @@ makes any range start work, and costs a few rows an hour.
   current version and license when vendoring, and keep the license file with the vendored files.
 - Gaps (nulls) are not connected across.
 
-### 3.9 Restore lifecycle *(proposed)*
+### 3.9 Restore lifecycle *(decided; the numbers are proposals)*
 
 - **Not in the plugin's `Start`.** The history repo does not exist yet at that point: dblog hands it over later with
-  `SetHistoryRepo`, when it sees the entity registered (by event, or by its startup scan). Plugin start order does not
-  guarantee dblog is ready, and blocking `Start` on a database would let a dead database delay the whole server.
+  `SetHistoryRepo`, when it sees the entity registered (by event, or by its startup scan). Nothing guarantees dblog is
+  ready when the entity's plugin starts, and blocking `Start` on a database would let a dead database delay the whole
+  server.
 - **Trigger: `SetHistoryRepo`.** It runs on the entity's plugin goroutine, so it must not query inline. It starts a
   goroutine that is tracked (so `Stop` can wait) and has a cancellable context. That goroutine runs the query, then
   enqueues the apply on the plugin goroutine. Netmon's `Host` already has this shape.
@@ -194,6 +204,8 @@ makes any range start work, and costs a few rows an hour.
 - Proposed defaults, as settings: at most 4 connections; restores limited to 2 of them, so a startup burst cannot
   starve graph requests; a timeout on every query.
 - At a few dozen entities and tens of milliseconds per restore even one connection would cope. The pool is headroom.
+- A restore query's timeout must be shorter than the restore gate's bounded time (3.9), or a restore could finish only
+  to be discarded. The exception to "tens of milliseconds" is netmon's month of daily totals (section 6).
 
 ### 3.11 Downsampling: uniform buckets, no interpolation *(decided)*
 
@@ -201,17 +213,19 @@ makes any range start work, and costs a few rows an hour.
   grid**, computed by the database. **Nothing is interpolated**: an interpolated value is invented, and across an
   outage it would draw a line through a period where nothing was measured.
 - **Bucket size** is the larger of the entity's poll interval and range divided by the target point count, rounded to a
-  nice step (1m, 5m, 15m, 1h, 6h, 1d). Buckets align to a fixed origin, so they do not shift as time moves. Day-sized
-  buckets are fixed-width in UTC; local-time days with DST are an open item.
+  nice step (1m, 5m, 15m, 1h, 6h, 1d). Buckets align to a fixed origin, so they do not shift as time moves. Sub-day
+  buckets are fixed width; day-sized buckets are calendar days in a named time zone (3.17, 3.2 item 4), which handles
+  DST.
 - **Aggregate by kind of field:** gauges (temperature, humidity, RSSI) average, and may also return min and max so a
   graph can show a band that does not hide spikes; stateful fields (battery, status) take the last value; counters
-  (netmon bytes) need a rate that handles resets, left to the netmon provider.
+  (netmon bytes) become rates using the shared reset rule (3.16), computed by the netmon provider.
 - An **empty bucket is null**, and the chart breaks the line there.
 - When the range holds no more rows than the target, return **the stored rows as they are**, with their real
   timestamps. The chart library places each point on the time axis by its timestamp, so a non-uniform spacing needs
   nothing special.
-- **Which timestamp.** A row's only time is the entity's own `LastUpdateTime` (the sample time), not the poll time
-  **(verify)**. The poll loop is a steady ticker (thermometers 300 s, netmon 60 s), but the x-values need not be
+- **Which timestamp.** A row's only time is the entity's own `LastUpdateTime`: the sample time for the thermometers
+  and the poll time for netmon (3.16); there is no separate insert time **(verify)**. The poll loop is a steady
+  ticker (thermometers 300 s, netmon 60 s), but the x-values need not be
   evenly spaced: a sensor that advertises more often than it is polled gives jittered times, and a silent sensor
   gives repeated rows with an unchanged `LastUpdateTime` (3.14: dblog keeps writing a row each poll). The reader
   collapses such repeats, and a repeated `LastUpdateTime` is the signal for the "no data" state in the event
@@ -229,7 +243,7 @@ Outages are intervals, not instants, so a line graph is the weakest way to show 
 
 The data endpoint returns a second kind of response, `events`: records of `{start, end, state, label}`, built from the
 Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was down, are shown as "no data", never as
-"down". **(verify)** that uPlot can do the strip; it has a discrete-timeline demo, but that was not checked.
+"down". **(verify)** that uPlot can do the strip; I believe it has a discrete-timeline demo, which was not checked.
 
 ### 3.13 Thermostats: heating and cooling *(proposed, for the thermometer phase)*
 
@@ -275,8 +289,7 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   setpoints and `Connectivity`, and the environment plugin's re-hosted thermostat takes that value as its reading time.
   So, as the code reads today, a status or setpoint report does advance it, and it is not a defect for the thermostats.
   It also advances on a poll that reports unchanged values (the Nest entity's comment on `OfflineSince` says as much),
-  so it means "last heard", not "last changed". **(verify)** the same for netmon, whose `LastUpdateTime` came from SNMP
-  polling before push events were added.
+  so it means "last heard", not "last changed". Netmon's is the poll time (3.16).
 - **Event timestamps are separate markers**: the exact time of the latest transition, set only when the state really
   changes. The Nest entity already has `OfflineSince` and `OnlineSince` and keeps them out of the freshness
   aggregate on purpose. Add the same for the HVAC state (for example `HvacStatusSince`) and for netmon's up and down
@@ -290,7 +303,7 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   README lists "diff of table definition vs actual tables" as not done). Either implement that or add the columns by
   hand. **(verify)** how `ensureStorage` behaves when a table already exists with fewer columns.
 
-### 3.16 Netmon: what the code does, and the restore plan *(read from the code; decisions pending)*
+### 3.16 Netmon: what the code does, and the restore plan *(read from the code; decided)*
 
 **Host** (`internal/host/host.go`, `data/hostData.go`)
 - Stored on every poll (60 s), all `always`: `LastUpdateTime`, `UptimeSeconds`, `PingPacketLoss`, the four ping RTT
@@ -328,10 +341,12 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   linearly).
 - Plan:
   - as-of for the stored fields, with the counters and `LastUpdateTime` as the baseline for the first poll;
-  - address change times from Transitions on the address columns (exact, since the live code stamps the poll time), or
-    stored markers (option B above);
-  - rate history: read the last 64 rows; for each, the increase (from the shared rule on consecutive rows with option 1,
-    or the stored delta with option 2) divided by the time since the previous row, filling the ring in order;
+  - address change times from stored markers (option B above), with Transitions on the address columns as the
+    fallback (exact, since the live code stamps the poll time);
+  - rate history: read the last 64 distinct samples (the reader collapses repeated rows, 3.11, so this can take more
+    than 64 rows); for each, the increase from the shared rule on consecutive samples divided by the time since the
+    previous one, filling the ring in order; a pair that spans more than twice the poll interval leaves its slots
+    unknown (safeguard 3);
   - daily totals: the same increases summed per local calendar day from the 1st of the month (3.2 item 4), laid into
     the ring ending at today.
 - **What to store so restore can classify counter steps** *(decided: option 1).* The live rule that turns two counter
@@ -340,8 +355,8 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   and the interface's speed (to reject an implausible rate). The rows hold none of them. Two ways to give restore the
   same information:
   - **Option 1: store the inputs and keep traffic as raw counters, as SNMP does** *(decided)*. Add the host's uptime to
-    each interface row (`always`, NULL when unknown) and, if the speed check is wanted, the interface speed
-    (`onchange`). Restore applies the same pure rule as the live code, factored out and shared. The width need not be
+    each interface row (`always`, NULL when unknown) and the interface speed (`onchange`), which the speed check needs.
+    Restore applies the same pure rule as the live code, factored out and shared. The width need not be
     stored: with the uptime continuing, a counter that goes backwards is a 32-bit rollover (an inference; a 64-bit
     counter does not wrap in practice). Because the rule runs at read time, fixing it (for example the uptime-0 problem
     below) also corrects history, which stored deltas cannot do. The month's restore either reads the month's rows
@@ -376,14 +391,15 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
 - The database assigns an interval to the day it ended in, where the live code splits it across midnight: a difference
   of at most one interval's traffic per day.
 - **Baseline after restore.** With the counters and `LastUpdateTime` restored, the first poll after a restart measures
-  the whole downtime in one step: one rate slot and the daily totals receive the average over that gap. That is what
-  the `Update` comment intends ("the next successful poll will correctly account for the down period"). Without a
+  the whole downtime in one step, and the daily totals receive the traffic of that gap (the rate ring marks the gap's
+  slots unknown, safeguard 3). That is what the `Update` comment intends ("the next successful poll will correctly
+  account for the down period"). Without a
   restore the first poll only sets a baseline and the traffic during the downtime is lost.
 - **Decided: always use the restored baseline.** A long gap is not a spike: the rate is the delta divided by the elapsed
   time, so it is the average over the gap. The spikes to guard against come from misclassified resets. Safeguards
   *(decided)*:
-  1. A delta implying a rate above the interface's speed is rejected: the rate slot is left at zero (with option 2 the
-     stored delta is NULL) and it is logged; the totals are unaffected. `IfData.Speed` (ifSpeed) is collected on every poll. It saturates at the 32-bit
+  1. A delta implying a rate above the interface's speed is rejected: the rate slot is left unknown and it is logged;
+     the totals are unaffected. `IfData.Speed` (ifSpeed) is collected on every poll. It saturates at the 32-bit
      maximum (about 4.29 Gbps), so no check is made for an interface reporting that value.
   2. `getUptime` leaves `UptimeSeconds` at 0 when the uptime value is missing or unparsable, and still reports success.
      The live rule `uptime <= elapsed` then reads 0 as a device restart and adds the whole counter value. **(verify)**
@@ -391,11 +407,13 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
      out.
   3. After a gap of more than twice the poll interval, the rate ring takes no averaged slot for the gap, since one slot
      would stand for hours on a chart of the last hour. The daily totals still receive the gap's traffic. The ring
-     steps by the number of intervals the gap spans, and those slots stay empty (zero), so the ring stays evenly spaced in
+     steps by the number of intervals the gap spans, and those slots stay empty (marked unknown, below), so the ring
+     stays evenly spaced in
      time; today it steps once per update whatever the gap. This also changes the live behavior after failed polls.
      Considered and not chosen: spreading the gap's average over the slots it spans, since a long gap would fill the
-     ring with one invented value. Empty slots are marked **unknown**, not left as a plain zero, so a chart can tell them from an idle interface. The same
-     applies to ring slots never filled, such as the first hour after an interface starts being polled. Form
+     ring with one invented value. Empty slots are marked **unknown**, not left as a plain zero, so a chart can
+     tell them from an idle interface. The same applies to ring slots never filled, such as the first hour after an
+     interface starts being polled. Form
      *(decided)*: a parallel set of "known" flags beside each ring (for example a 64-bit mask), which leaves every
      existing reader seeing 0 as it does now. A sentinel value in the ring itself (`MaxUint64`) was considered and not
      chosen, since it would show as an enormous rate in any reader not updated at the same time. Two readers change: the
@@ -409,16 +427,38 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
 - Fix `Host.signalLoadDone` in the same change (3.9).
 
 **Decided:** the event markers are stored as new `onchange` columns (B, with A as the fallback); the counts stay "since
-process start"; the restored baseline is always used. **Still open:** nothing in the netmon plan; the remaining checks are marked **(verify)**.
+process start"; the restored baseline is always used; traffic stays as raw counters with the host's uptime and the
+interface speed stored in the interface rows (option 1); a run record marks PMAAS restarts; the three safeguards are
+adopted, with unknown slots shown by known flags. **Still open:** nothing in the netmon plan except the checks marked
+**(verify)** and the items in section 6.
+
+### 3.17 Time and time zones *(decided)*
+
+- **Stored as UTC.** dblog creates every timestamp column as `TIMESTAMP WITH TIME ZONE`, which PostgreSQL keeps as an
+  absolute instant whatever zone the written value carried. Nothing changes in storage.
+- **Displayed in local time.** The data endpoint sends epoch times (UTC), and the graphs draw them in the viewer's
+  browser zone. **(verify)** the uPlot setting for the axis zone (it draws in the browser's zone by default, and has an
+  option for a named one). Text rendered by the server's templates uses the server's local zone, as today.
+- **Calendar boundaries are the one place a zone enters a query.** "The day" for the thermometers' high/low and for
+  netmon's daily totals is the server's local day, as the live code defines it. For a graph's per-day buckets the
+  endpoint takes an optional `tz` (an IANA name from the browser, validated with `time.LoadLocation`), defaulting to
+  the server's zone. The database applies `AT TIME ZONE $tz` with that explicit parameter, never the session's
+  `TimeZone` setting, so results do not depend on the server's configuration, and days with a DST change come out 23
+  or 25 hours long correctly. Sub-day buckets are fixed width.
+- **Naming the server's zone.** Go's `time.Local` is named "Local", which the database cannot use. The IANA name
+  comes from a setting, defaulting to the `TZ` environment variable and then the `/etc/localtime` link. **(verify)**
+- **Ranges are instants chosen by the browser.** "Today" on a graph is the viewer's day, while the entity's stored day
+  high/low is the server's day. For a home system these are the same zone; the difference only shows if they differ.
 
 ## 4. Suggested order
 
 1. SPI query types and results; dblog reader (as-of, range with carry-forward, bucketing), dialect seam, and the
-   `lastupdatetime` index; checkpoint writing. Tests with go-sqlmock.
-   Also the restore gate helper (3.9) and the run record (3.16).
+   `lastupdatetime` index (on existing tables too); checkpoint writing. Tests with go-sqlmock.
+   Also the restore gate helper (3.9), the run record (3.16), and **adding missing columns to existing tables**
+   (3.15), which netmon's new columns need.
 2. **Netmon first** (its restore support is incomplete). Its state was read and is described in 3.16. Implement
    restore for the host (reachability and its event markers) and the interfaces (the hour of rate history, the month's
-   daily totals, the address-change times), and fix the load gating. The decisions listed in 3.16 come first.
+   daily totals, the address-change times), and fix the load gating.
 3. **Thermometers and thermostats:** restore (the day's high/low by replay, 3.5), then thermostat
    heating and cooling (3.13).
 4. Renderer variants, the `/entity/{id}` route, and the data endpoint with the provider registration.
@@ -438,6 +478,8 @@ process start"; the restored baseline is always used. **Still open:** nothing in
 - Netmon (3.16): event markers stored as new `onchange` columns; the counts stay "since process start" and are not
   restored; the restored baseline is always used; traffic stays as raw counters with the host's uptime stored in the
   interface rows (option 1); PMAAS restarts are marked by a run record written by dblog, not by a bit on the rows.
+- Netmon safeguards (3.16): reject increases above the link speed, treat an uptime of 0 as unknown, and leave the
+  slots of a gap empty, marked unknown by parallel known flags.
 - Proposed, not yet explicitly confirmed: the read pool (3.10) and the event timeline presentation (3.12).
 
 ## 6. Open items
@@ -447,7 +489,12 @@ process start"; the restored baseline is always used. **Still open:** nothing in
   entity (60-second poll) about 525,000, which is fine for PostgreSQL with the index; revisit if the intervals get
   shorter or the entity count grows.
 - Whether non-thermometer entities (netmon interfaces, the thermostats) get entity pages in the first pass.
-- Local-time day buckets across DST changes, and how the time zone is named to the database (3.2 item 4, 3.11).
-  The counter-increase aggregate is now in 3.2 and 3.16.
+- How the server's time zone is named to the database (3.17).
+- Netmon's month of daily totals is the heaviest restore query: about 30 days of 60-second rows, roughly 43,000 rows per
+  interface, for every interface at startup. It may not finish within the restore gate's time. Live updates touch only
+  today's slot, so past days could load after the gate opens and fill only the past days. Decide at implementation.
+- In the month in which the new netmon columns ship, earlier rows lack the uptime, so earlier days of that month come
+  from the counter-increase fallback (3.2 item 4) or are left out.
+- Whether the wireless thermometers, the thermometers and the thermostats share the same extremes logic (3.5).
 - The read pool size, restore limit, restore wait and query timeouts are proposals (3.9, 3.10); settle them when
   implementing.
