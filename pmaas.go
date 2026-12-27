@@ -40,9 +40,11 @@ import (
 const PmaasServerPmaasEntityId = "PMAAS_SERVER"
 
 type PMAAS struct {
-	log                   *slog.Logger
-	logRegistry           *corelogging.Registry
-	config                *config.Config
+	log         *slog.Logger
+	logRegistry *corelogging.Registry
+	config      *config.Config
+	// serverZone is the server's time zone, nil if it has no name (see resolveZone).
+	serverZone            *time.Location
 	plugins               []*plugins.PluginWrapper
 	entityManager         *entitymanager.EntityManager
 	eventManager          *eventmanager.EventManager
@@ -113,6 +115,7 @@ func NewPMAAS(config *config.Config) *PMAAS {
 		startTime:     time.Now(),
 	}
 	instance.selfType = reflect.ValueOf(instance).Elem().Type()
+	instance.resolveZone(machineZoneEnvironment())
 	instance.pmaasServerAdapter = pmaasServerAdapter{pmaas: instance}
 	instance.plugins = createPluginWrappers(logRegistry.Logger("core.plugins"), instance.pmaasServerAdapter, withClock(config))
 	instance.pluginVersions = collectPluginVersions(instance.plugins)

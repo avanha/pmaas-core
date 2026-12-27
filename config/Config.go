@@ -20,6 +20,11 @@ type Config struct {
 	// explicitly for any other hostname the server is reached by.
 	BaseURLs []string
 
+	// TimeZone is the server's time zone as an IANA name, such as "America/New_York". It is the zone of a graph's days (a day on a
+	// graph starts at midnight in it) and of the times a graph shows. Leave it empty to use the machine's: the TZ environment
+	// variable, or else the zone /etc/localtime links to.
+	TimeZone string
+
 	plugins []PluginWithConfig
 }
 

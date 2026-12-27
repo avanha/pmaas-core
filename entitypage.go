@@ -135,7 +135,7 @@ func (pmaas *PMAAS) handleEntityData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	request, err := parseDataRequest(r, sourceName, time.Now())
+	request, err := parseDataRequest(r, sourceName, time.Now(), pmaas.serverLocation())
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -182,7 +182,7 @@ func (pmaas *PMAAS) handleEntityData(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		pmaas.writeDataResponse(w, id, sourceName, result.Response)
+		pmaas.writeDataResponse(w, id, sourceName, result.Response, request.Location)
 	case <-ctx.Done():
 		// The requester went away, or the time ran out. The query was given the same context, so it is stopping too, and its
 		// late result goes into the channel's buffer, where nobody needs it.
@@ -228,9 +228,10 @@ func callDataSource(
 
 // parseDataRequest reads and checks the parameters of a data request. Anything out of bounds is an error, whose text is safe to
 // show to the requester.
-func parseDataRequest(r *http.Request, sourceName string, now time.Time) (spi.DataRequest, error) {
+func parseDataRequest(
+	r *http.Request, sourceName string, now time.Time, serverLocation *time.Location) (spi.DataRequest, error) {
 	query := r.URL.Query()
-	request := spi.DataRequest{Source: sourceName, MaxPoints: dataDefaultMaxPoints, Location: time.Local}
+	request := spi.DataRequest{Source: sourceName, MaxPoints: dataDefaultMaxPoints, Location: serverLocation}
 
 	var err error
 
@@ -320,7 +321,17 @@ func (pmaas *PMAAS) writeDataError(w http.ResponseWriter, id string, sourceName 
 	}
 }
 
-func (pmaas *PMAAS) writeDataResponse(w http.ResponseWriter, id string, sourceName string, response spi.DataResponse) {
+// dataEnvelope is what a data request answers: the source's response, and the time zone its days were taken in, so that a chart
+// can draw its axes in the same zone.
+type dataEnvelope struct {
+	spi.DataResponse
+
+	// TimeZone is an IANA name, and absent when the server has none (see resolveZone).
+	TimeZone string `json:"timeZone,omitempty"`
+}
+
+func (pmaas *PMAAS) writeDataResponse(
+	w http.ResponseWriter, id string, sourceName string, response spi.DataResponse, zone *time.Location) {
 	if response.Times == nil {
 		response.Times = []float64{}
 	}
@@ -339,7 +350,13 @@ func (pmaas *PMAAS) writeDataResponse(w http.ResponseWriter, id string, sourceNa
 		}
 	}
 
-	body, err := json.Marshal(response)
+	envelope := dataEnvelope{DataResponse: response}
+
+	if zone != nil && zone != time.Local && zone.String() != "Local" {
+		envelope.TimeZone = zone.String()
+	}
+
+	body, err := json.Marshal(envelope)
 
 	if err != nil {
 		pmaas.log.Error("unable to encode a data response", "id", id, "source", sourceName, "error", err)

@@ -172,7 +172,7 @@ makes any range start work, and costs a few rows an hour.
   (rules in 3.11).
 - Response: **columnar** JSON, a time column plus named value columns with units, nulls for gaps (a source can
   instead return events, 3.12). Timestamps are
-  UTC epoch; the browser formats them in its local time (3.17).
+  UTC epoch; the response also names the zone the server used (`timeZone`), and the chart draws its axes in it (3.17).
 - Safeguards: cap the range, enforce a minimum bucket, and cap the row count, so a bad URL cannot make the
   database scan a year of rows. GET only, read only. A query waits for a place in the read pool (3.10) within the
   request's time limit.
@@ -242,15 +242,26 @@ sequenceDiagram
   `maxPoints`, and otherwise average buckets (the smallest step of 1m, 5m, 15m, 1h, 6h or 1d that fits, by calendar day in the
   requested zone for a day, and fixed 24 hour buckets when the zone is the server's, which has no name a database can use).
   The plugin's `Stop` cancels the queries that are running and waits for them, and a query is not started once it has begun.
-- **Not done:** the chart (step 5); the thermostat's own sources (setpoints and the state strip); and a data source for
-  netmon. Nothing has run against a real database or in a browser.
+- **Not done:** the thermostat's own sources (setpoints and the state strip), and a data source for netmon.
+
+**Built for step 5 (the thermometer chart).** `basicwebui` has `js/chart.js` and `css/chart.css`, which the detail template
+sends. A page asks for a chart with an element `<div class="pmaas-chart" data-url=".." data-default-range="24h"
+data-series='[..]'>`, where each series names a column of the source, a label, a color, and an axis (`left` or `right`).
+The script draws it with uPlot, has buttons for 24 hours, 7 days and 30 days, for the period before and after, and for now,
+and refreshes a window that ends now once a minute (not while the page is hidden). The detail page is marked
+`data-no-reload`, which `page.js` honors, so the idle reload does not throw the chart away. The environment plugin's
+thermometer page declares temperature (left) and humidity (right). The script is plain ES5 like `page.js`, and its logic is
+tested in node (`js_test/chart_test.js`). uPlot's own drawing was not run in a browser by the tests.
 
 ### 3.8 Graphs (front end)
 
 - Line and filled-under-line series; **left and right Y axes** so temperature and humidity share a graph.
 - Hovering shows the exact value, with a visible indicator on the hovered point.
-- Self-hosted chart library, shipped in the web UI plugin's static content the way bootstrap-icons is, and
-  referenced by the renderer's `Scripts` and `Styles`. **Recommendation: uPlot**: small, no dependencies, native
+- **Decided: uPlot 1.6.32 (MIT), loaded from a public CDN first, pinned to the version and checked with a subresource
+  integrity hash** (the addresses and hashes are one constant, `UPLOT`, in `chart.js`). If the library proves unsuitable,
+  little is lost. If it is kept, vendor it into the web UI plugin's static content the way bootstrap-icons is (a change of
+  the two addresses), with its license text. A CDN means a chart needs the browser to reach the internet; when it cannot,
+  the chart says so and the data is still available as JSON. Original recommendation: uPlot: small, no dependencies, native
   time axes, dual axes, and aligned-column data that matches the endpoint's response. The tooltip is a small amount of our
   own code. Chart.js is the alternative: easier tooltips, but larger and it needs a date adapter. **(verify)** the
   current version and license when vendoring, and keep the license file with the vendored files.
@@ -597,18 +608,26 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
 
 - **Stored as UTC.** dblog creates every timestamp column as `TIMESTAMP WITH TIME ZONE`, which PostgreSQL keeps as an
   absolute instant whatever zone the written value carried. Nothing changes in storage.
-- **Displayed in local time.** The data endpoint sends epoch times (UTC), and the graphs draw them in the viewer's
-  browser zone. **(verify)** the uPlot setting for the axis zone (it draws in the browser's zone by default, and has an
-  option for a named one). Text rendered by the server's templates uses the server's configured zone (the setting below), as today. Reading
-  the viewer's zone from a cookie was considered and not adopted.
+- **Displayed in the server's zone** *(decided)*. The chart script does not send a zone. The endpoint uses the server's
+  and says which in the response (`timeZone`), and the chart draws its axes in that zone with uPlot's `tzDate` option
+  (`uPlot.tzDate(new Date(ts*1e3), zone)`), so the axes agree with the days the server grouped by. If the server has no
+  named zone the response omits it and the browser's is used. Text rendered by the server's templates uses the server's
+  configured zone, as today.
+- **Later: the browser may override the display zone.** Someone in America/New_York looking at a server in America/Denver
+  can choose to see their own times. This is a display choice in the browser (kept in its storage, like the chime's
+  silence), and the chart would send it as `tz` so that day buckets follow it. The server's own setting can also get a
+  settings page, like the logging page. Neither is built.
 - **Calendar boundaries are the one place a zone enters a query.** "The day" for the thermometers' high/low and for
   netmon's daily totals is the server's local day, as the live code defines it. For a graph's per-day buckets the
   endpoint takes an optional `tz` (an IANA name from the browser, validated with `time.LoadLocation`), defaulting to
   the server's zone. The database applies `AT TIME ZONE $tz` with that explicit parameter, never the session's
   `TimeZone` setting, so results do not depend on the server's configuration, and days with a DST change come out 23
   or 25 hours long correctly. Sub-day buckets are fixed width.
-- **Naming the server's zone.** Go's `time.Local` is named "Local", which the database cannot use. The IANA name
-  comes from a setting, defaulting to the `TZ` environment variable and then the `/etc/localtime` link. **(verify)**
+- **Naming the server's zone** *(built)*. Go's `time.Local` is named "Local", which the database cannot use. Core takes
+  the IANA name from `Config.TimeZone`, then the `TZ` environment variable, then the zone `/etc/localtime` links to
+  (Linux and macOS), and logs which. If none names a zone it logs a warning, and day buckets are fixed 24 hours. A
+  configured name that is not a zone is logged and the search goes on. The data endpoint's default `Location` is this zone;
+  `tz` is still accepted.
 - **Ranges are instants chosen by the browser.** "Today" on a graph is the viewer's day, while the entity's stored day
   high/low is the server's day. For a home system these are the same zone; the difference only shows if they differ.
 
@@ -727,7 +746,7 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
   entity (60-second poll) about 525,000, which is fine for PostgreSQL with the index; revisit if the intervals get
   shorter or the entity count grows.
 - Whether non-thermometer entities (netmon interfaces, the thermostats) get entity pages in the first pass.
-- How the server's time zone is named to the database (3.17).
+- A settings page for the server's time zone, and a browser-side override of the display zone (3.17).
 - Netmon's month of daily totals is the heaviest restore query: about 30 days of 60-second rows, roughly 43,000 rows per
   interface, for every interface at startup. It may not finish within the restore gate's time. Live updates touch only
   today's slot, so past days could load after the gate opens and fill only the past days. Decide at implementation.
