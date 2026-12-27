@@ -265,11 +265,11 @@ tested in node (`js_test/chart_test.js`). uPlot's own drawing was not run in a b
 
 - Line and filled-under-line series; **left and right Y axes** so temperature and humidity share a graph.
 - Hovering shows the exact value, with a visible indicator on the hovered point.
-- **Decided: uPlot 1.6.32 (MIT), loaded from a public CDN first, pinned to the version and checked with a subresource
-  integrity hash** (the addresses and hashes are one constant, `UPLOT`, in `chart.js`). If the library proves unsuitable,
-  little is lost. If it is kept, vendor it into the web UI plugin's static content the way bootstrap-icons is (a change of
-  the two addresses), with its license text. A CDN means a chart needs the browser to reach the internet; when it cannot,
-  the chart says so and the data is still available as JSON. Original recommendation: uPlot: small, no dependencies, native
+- **Decided: uPlot 1.6.32 (MIT), vendored** in the web UI plugin's static content (`static/uplot`, with its license and a
+  SOURCE record of where the files came from), loaded by the detail template before the chart script. It was loaded from a
+  public CDN first, to see whether it suited; it does, and an old iPad (iOS 9) could not load it from the CDN, so the page now
+  serves it. A browser that cannot run it gets a message in place of the chart, and a chart that fails while drawing says so
+  with the browser's own message. Original recommendation: uPlot: small, no dependencies, native
   time axes, dual axes, and aligned-column data that matches the endpoint's response. The tooltip is a small amount of our
   own code. Chart.js is the alternative: easier tooltips, but larger and it needs a date adapter. **(verify)** the
   current version and license when vendoring, and keep the license file with the vendored files.
