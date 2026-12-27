@@ -299,9 +299,10 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   two polls; only logging on change (3.13) does.
 - They complement Transitions (3.2): the database derives history at poll resolution, and the marker carries the
   producer's own exact time of the latest change.
-- **Prerequisite:** storing new fields needs new columns on existing tables, and dblog does not alter tables yet (its
-  README lists "diff of table definition vs actual tables" as not done). Either implement that or add the columns by
-  hand. **(verify)** how `ensureStorage` behaves when a table already exists with fewer columns.
+- **New columns on existing tables:** dblog's writer already adds missing columns to an existing table (the README's
+  "diff of table definition vs actual tables" TODO was out of date). Found while implementing step 1: it declared the
+  new column `NOT NULL` when the field was not nullable, which fails on a table that has rows, so added columns are now
+  always nullable. Rows from before the column existed read back as NULL, which the readers treat as unknown.
 
 ### 3.16 Netmon: what the code does, and the restore plan *(read from the code; decided)*
 
@@ -455,8 +456,14 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
 
 1. SPI query types and results; dblog reader (as-of, range with carry-forward, bucketing), dialect seam, and the
    `lastupdatetime` index (on existing tables too); checkpoint writing. Tests with go-sqlmock.
-   Also the restore gate helper (3.9), the run record (3.16), and **adding missing columns to existing tables**
-   (3.15), which netmon's new columns need.
+   Also the restore gate helper (3.9) and the run record (3.16). Adding missing columns already existed (3.15).
+   **Done so far (not yet released):** the SPI types (`tracking/history.go`: `SampleAsOf`, `Samples`, `Range`,
+   `Transitions`, `Bucket`, `ErrNoData`, `ErrTooManyRows`, `Schema.RestoreFn`) and the gate (`tracking/gate.go`);
+   dblog's `schema` package (shared by writer and reader), the `reader` package with its `Dialect` seam, the checkpoint
+   rows (`PluginConfig.CheckpointInterval`, default 1 hour, negative turns them off), nullable added columns, the
+   `lastupdatetime` index on new and existing tables, and a dedicated read pool (4 connections) wired into the plugin.
+   **Still to do from step 1:** the run record, the restore limiter (2 at a time) and the gate's wiring into the
+   plugins; they are needed first by netmon, so they move to step 2.
 2. **Netmon first** (its restore support is incomplete). Its state was read and is described in 3.16. Implement
    restore for the host (reachability and its event markers) and the interfaces (the hour of rate history, the month's
    daily totals, the address-change times), and fix the load gating.
