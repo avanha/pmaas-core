@@ -247,7 +247,8 @@ sequenceDiagram
 **Built for step 5 (the thermometer chart).** `basicwebui` has `js/chart.js` and `css/chart.css`, which the detail template
 sends. A page asks for a chart with an element `<div class="pmaas-chart" data-url=".." data-default-range="24h"
 data-series='[..]'>`, where each series names a column of the source, a label, a color, and an axis (`left` or `right`).
-The script draws it with uPlot, has plain links for 24 hours, 7 days and 30 days, for the period before and after, and for now (one that is not available, such as next from now or the range in use, stays as text and is not a link),
+The charts of a page share one set of controls and one window (a `ChartGroup`): moving the window, choosing a range or a unit changes
+every chart together, and the refresh is set once all of them have answered. The script draws each with uPlot, has plain links for 24 hours, 7 days and 30 days, for the period before and after, and for now (one that is not available, such as next from now or the range in use, stays as text and is not a link),
 and refreshes a window that ends now at an interval that depends on the range (a minute on 24 hours, 5 minutes on 7 days, an hour on 30 days; not while the page is hidden). The detail page is marked
 `data-no-reload`, which `page.js` honors, so the idle reload does not throw the chart away. The environment plugin's
 thermometer page declares temperature (left, blue) and humidity (right, orange). A series that says `convert: temperature` is
