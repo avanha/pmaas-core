@@ -121,35 +121,97 @@ makes any range start work, and costs a few rows an hour.
   kinds share the update logic). The thermostat's event markers (3.15) restore with as-of.
 - **Netmon host and interfaces:** not plain replay. See 3.16 for what the code does and the restore plan.
 
-### 3.6 Entity page and renderer variants
+### 3.6 Entity page and renderer variants *(decided)*
 
-- Route: `/entity/{id}`. The handler resolves the entity's view the way the groups page does, then renders it.
-- **Renderer variants.** Add a variant parameter to renderer registration and resolution, with `list` as the default.
-  A plugin may register a `detail` renderer for a type. If none is registered, resolution falls back to the list renderer.
-  The existing registration call keeps working unchanged. The detail template can include the list card.
-  Media queries alone were rejected: the detail page needs different content (charts, a range picker, data
-  fetching), not only a different layout.
-- **(verify)** how the web UI resolves an entity's current view by id (the id to owning-plugin lookup lives in core).
+- **Route: `/entity/{id}`, in core**, parallel to `renderList`: core already knows the id, the owner, the view and the
+  renderers, and asks the render plugin for the page chrome the way `renderList` does. It is not a plugin route, since
+  plugin routes are namespaced under the plugin's path. The handler makes the entity's view with `GetEntityViews`, finds
+  the detail renderer for its type, and renders it. An unknown id is a 404.
+- **Detail renderers.** Add `RegisterEntityDetailRenderer(type, factory)`, beside `RegisterEntityRenderer`, which is
+  unchanged. A plugin may register a detail renderer for a type; if it does not, the entity has no page. The detail
+  renderer is given `{EntityId, Name, Value}`, where `Value` is the view's value (what the list renderer gets), since
+  the value alone has no PMAAS id and the charts need one. The detail template can include the list card. (This is the
+  spec's earlier "variant parameter", done as a second registration so that no existing signature changes.) Media queries
+  alone were rejected: the detail page needs different content (charts, a range picker, data fetching), not only a
+  different layout.
+- **Cards link to the page.** The title of a card links to `/entity/{id}`, only for a type that has a detail renderer
+  (core knows which). Only the title is a link: a link around the whole card, or an overlay, would nest the interactive
+  elements some cards have (a switch) inside it. Where the title is drawn (one wrapper or each plugin's template) is to be
+  checked when it is built.
+- **Order of pages:** thermometers, then thermostats, then netmon (3.13, 3.16).
 
-### 3.7 Generic data endpoint and data providers
+### 3.7 Generic data endpoint and data sources *(decided; the signatures are proposals)*
 
-- Endpoint: `GET /entity/{id}/data?source=<name>&from=..&to=..&maxPoints=..[&tz=..]` (`tz` in 3.17). It resolves the
-  entity, finds the
-  owning plugin's provider by source name, and returns 404 for an unknown entity or source.
-- Each entity plugin **registers named data sources** for its entities, for example the thermometer's `climate`
-  (temperature and humidity) and `signal` (RSSI and battery). A provider is a function from a request to a table.
+- Endpoint: `GET /entity/{id}/data?source=<name>&from=..&to=..&maxPoints=..[&tz=..]` (`tz` in 3.17), a core route like
+  the page. Core resolves the entity (its type and owning plugin) and the source, and returns 404 for an unknown entity
+  or source.
+- **Data sources are registered by entity type**, as renderers are: `RegisterEntityDataSource(type, name, fn)`, for
+  example the thermometer's `climate` (temperature and humidity) and `signal` (RSSI and battery). A source is a function
+  from a request to a table. It is not registered per entity, so there is nothing to clean up when an entity goes, and a
+  source is found by the entity's type and the name.
+- **The request goes to the owning plugin's goroutine, and the query does not run on it** (the actor model). The source's
+  function runs on the plugin's goroutine with the entity in hand, so it can read what the query needs (the entity's
+  history repo, whether it has humidity, its table) without any locking. It only reads that, starts a worker goroutine
+  that the plugin tracks (so a stop cancels and waits for it), and returns at once, so the plugin goroutine is never
+  held by a query. The worker calls the history repo and builds the table. Proposed shape:
+  `func(entity any, request DataRequest) <-chan DataResult`, where `DataResult` is `{Response, Err}`. The function
+  returns a **result channel**: capacity 1, one result sent, never blocked on. Core selects on the channel and the
+  request's context, so a browser that goes away cancels its query (the request carries the context, which the worker
+  passes to the repo), and the worker's late result is dropped into the buffer and collected. A channel closed with no
+  result is an internal error (500) at once, not a wait for the time limit.
+- **An SPI helper builds the channel** so that a plugin writes only the query:
+  `StartDataQuery(ctx, workers, query func(ctx) (DataResponse, error)) <-chan DataResult`. It makes the buffered channel,
+  starts the worker in the plugin's wait group (so a stop waits for it), sends the one result, and **recovers a panic in
+  the query into an error result**. That last part matters: a panic in a worker goroutine is not caught by the mailbox and
+  would end the whole process, not only the plugin's loop.
 - The **renderer's template says what each chart needs** (source, series, axis, style), for example as `data-*`
   attributes. A script reads them and fetches the data. Switching the range is just another fetch.
-- Granularity: the client sends a range and a target point count; the provider chooses the bucket size
+- Granularity: the client sends a range and a target point count; the source chooses the bucket size
   (rules in 3.11).
 - Response: **columnar** JSON, a time column plus named value columns with units, nulls for gaps (a source can
   instead return events, 3.12). Timestamps are
   UTC epoch; the browser formats them in its local time (3.17).
 - Safeguards: cap the range, enforce a minimum bucket, and cap the row count, so a bad URL cannot make the
-  database scan a year of rows. GET only, read only.
-- The query runs on the request goroutine, not on a plugin goroutine. Providers reach the history repo through the
-  thread-safe stub. **(verify)** the stub is safe to call from request goroutines.
-- A missing history repo (dblog absent or late) means no graph, not an error page.
+  database scan a year of rows. GET only, read only. A query waits for a place in the read pool (3.10) within the
+  request's time limit.
+- Errors: 404 for an unknown entity or source, 400 for a range or point count out of bounds (`ErrTooManyRows`), 503
+  if the plugin is stopping, 504 if the time limit passes, 500 for a query that failed or panicked, or a channel closed with no result. A missing history repo (dblog absent or late) is not an
+  error: the table is empty, and the page shows no graph.
+- **Verified:** the history repo is safe to call from any goroutine and may block on I/O (the `TrackableHistoryRepo`
+  contract), which is why the worker, not the plugin goroutine, calls it.
+
+The flow of one request:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser (chart script)
+    participant C as Core (/entity/{id}/data)
+    participant P as Owning plugin goroutine
+    participant W as Worker goroutine (tracked by the plugin)
+    participant R as History repo (dblog reader)
+    participant D as PostgreSQL
+
+    B->>C: GET /entity/{id}/data?source=climate&from&to&maxPoints&tz
+    C->>C: look up the entity (type, owner), the source by type and name, check the caps
+    alt unknown entity or source, or out of bounds
+        C-->>B: 404 or 400
+    end
+    C->>P: ask: run the source with the entity (a closure on the plugin's mailbox)
+    Note over P: Runs on the plugin goroutine. Reads the entity's<br/>repo handle and facts, starts the worker, returns the channel.
+    P->>W: StartDataQuery: start the tracked worker with the request's context
+    P-->>C: the result channel (capacity 1); the plugin goroutine is free
+    W->>R: Range(table, fields, from, to, bucket)
+    R->>R: wait for a place in the read pool
+    R->>D: bucketed SELECT
+    D-->>R: rows
+    R-->>W: series
+    W->>W: build the columnar table (nulls for empty buckets)
+    W-->>C: one DataResult on the channel (buffered, never blocks)
+    C-->>B: 200, columnar JSON (UTC epoch)
+    Note over B,C: If the browser goes away, the request's context is canceled,<br/>the worker's query is canceled, and its result is dropped.
+    Note over P,W: If the plugin stops, its tracked workers are canceled and waited for.<br/>A panic in the query becomes an error result, not a crash.
+```
 
 ### 3.8 Graphs (front end)
 
@@ -598,14 +660,15 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    **Still to do for step 3:** the heating and cooling totals are derived by the page's data provider (step 4), so there is
    nothing more to build for them in the entity; what remains is the accuracy decision in 3.13 (poll interval or log on
    change), which changes the shape of the data the totals are computed from.
-4. Renderer variants, the `/entity/{id}` route, and the data endpoint with the provider registration.
+4. Detail renderers (`RegisterEntityDetailRenderer`), the `/entity/{id}` route and the title link (3.6), and the data
+   endpoint with the by-type data source registration and its goroutine flow (3.7), in core and the SPI.
 5. The chart component; the thermometer entity page with temperature and humidity on dual axes; the thermostat page
    with its state strip and runtime totals.
 
 ## 5. Decisions so far
 
-- Checkpoint interval: one hour. Replay is fine for the environment plugin. The data endpoint is generic with
-  per-plugin providers. Renderer variants are preferred over media queries. Charts are self-hosted.
+- Checkpoint interval: one hour. Replay is fine for the environment plugin. The data endpoint is generic, with
+  data sources that plugins register by entity type (3.7). Renderer variants are preferred over media queries. Charts are self-hosted.
 - Downsampling returns uniform aggregated buckets with null for empty ones, and never interpolates (3.11).
 - State restore always completes (within a bounded time) before live tracking starts, for every entity; no merging (3.9).
 - The Transitions primitive is wanted (3.2), for example for IP address changes.
@@ -617,6 +680,11 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
   interface rows (option 1); PMAAS restarts are marked by a run record written by dblog, not by a bit on the rows.
 - Netmon safeguards (3.16): reject increases above the link speed, treat an uptime of 0 as unknown, and leave the
   slots of a gap empty, marked unknown by parallel known flags.
+- Entity pages (3.6, 3.7): `/entity/{id}` and `/entity/{id}/data` are core routes; detail renderers are a second
+  registration beside the list renderer; cards link by their title only; data sources are registered by entity type, run
+  on the owning plugin's goroutine, and query the history repo from a tracked worker goroutine that answers on a result
+  channel (built by an SPI helper that recovers panics); thermometers, then
+  thermostats, then netmon.
 - Proposed, not yet explicitly confirmed: the read pool (3.10) and the event timeline presentation (3.12).
 
 ## 6. Open items
