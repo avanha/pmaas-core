@@ -149,12 +149,14 @@ makes any range start work, and costs a few rows an hour.
   example the thermometer's `climate` (temperature and humidity) and `signal` (RSSI and battery). A source is a function
   from a request to a table. It is not registered per entity, so there is nothing to clean up when an entity goes, and a
   source is found by the entity's type and the name.
-- **The request goes to the owning plugin's goroutine, and the query does not run on it** (the actor model). The source's
-  function runs on the plugin's goroutine with the entity in hand, so it can read what the query needs (the entity's
-  history repo, whether it has humidity, its table) without any locking. It only reads that, starts a worker goroutine
-  that the plugin tracks (so a stop cancels and waits for it), and returns at once, so the plugin goroutine is never
-  held by a query. The worker calls the history repo and builds the table. Proposed shape:
-  `func(entity any, request DataRequest) <-chan DataResult`, where `DataResult` is `{Response, Err}`. The function
+- **The request goes to the owning plugin's goroutine, and the query does not run on it** (the actor model). Core runs the
+  source's function on the plugin's goroutine (`ExecVoidFn`), where the function finds its entity by id in the plugin's own
+  state and reads what the query needs (the entity's history repo) without any locking. It only reads that, starts a worker
+  goroutine that the plugin tracks (so a stop cancels and waits for it), and returns at once, so the plugin goroutine is never
+  held by a query. The worker calls the history repo and builds the table. Shape (built):
+  `func(entityId string, request DataRequest) <-chan DataResult`, where `DataResult` is `{Response, Err}`. (An earlier version of
+  this text gave the function the entity itself. Core cannot: its `InvokeOnEntity` is disabled, and the entity a plugin
+  registers is not always the one it keeps its state in, so the plugin looks it up.) The function
   returns a **result channel**: capacity 1, one result sent, never blocked on. Core selects on the channel and the
   request's context, so a browser that goes away cancels its query (the request carries the context, which the worker
   passes to the repo), and the worker's late result is dropped into the buffer and collected. A channel closed with no
@@ -163,7 +165,7 @@ makes any range start work, and costs a few rows an hour.
   `StartDataQuery(ctx, workers, query func(ctx) (DataResponse, error)) <-chan DataResult`. It makes the buffered channel,
   starts the worker in the plugin's wait group (so a stop waits for it), sends the one result, and **recovers a panic in
   the query into an error result**. That last part matters: a panic in a worker goroutine is not caught by the mailbox and
-  would end the whole process, not only the plugin's loop.
+  would end the whole process, not only the plugin's loop. `spi.Values` makes a column's values from numbers, NaN being a gap.
 - The **renderer's template says what each chart needs** (source, series, axis, style), for example as `data-*`
   attributes. A script reads them and fetches the data. Switching the range is just another fetch.
 - Granularity: the client sends a range and a target point count; the source chooses the bucket size
@@ -197,8 +199,8 @@ sequenceDiagram
     alt unknown entity or source, or out of bounds
         C-->>B: 404 or 400
     end
-    C->>P: ask: run the source with the entity (a closure on the plugin's mailbox)
-    Note over P: Runs on the plugin goroutine. Reads the entity's<br/>repo handle and facts, starts the worker, returns the channel.
+    C->>P: ask: run the source with the entity id (a closure on the plugin's mailbox)
+    Note over P: Runs on the plugin goroutine. Finds the entity by id,<br/>reads its repo handle, starts the worker, returns the channel.
     P->>W: StartDataQuery: start the tracked worker with the request's context
     P-->>C: the result channel (capacity 1), the plugin goroutine is free
     W->>R: Range(table, fields, from, to, bucket)
@@ -212,6 +214,36 @@ sequenceDiagram
     Note over B,C: If the browser goes away, the request's context is canceled,<br/>the worker's query is canceled, and its result is dropped.
     Note over P,W: If the plugin stops, its tracked workers are canceled and waited for.<br/>A panic in the query becomes an error result, not a crash.
 ```
+
+**Built for step 4 (not yet released):**
+- **SPI:** `EntityRoutePrefix`, `EntityPath(id)` and `EntityDataPath(id, source)` (the id is escaped, see below), `EntityDetail`,
+  `DataRequest` (with a `Context`, the checked range, `MaxPoints` and the `Location`), `DataColumn`, `DataResponse` (epoch
+  seconds, columns of `*float64`), `DataResult`, `ErrDataBadRequest` and `ErrDataNotFound`, `EntityDataSourceFunc`,
+  `StartDataQuery`, `RegisterEntityDetailRenderer`, `GetEntityDetailRenderer`, `RegisterEntityDataSource`,
+  `RenderDetailOptions`, and `RenderDetail` on `IPMAASRenderPlugin`.
+- **Core:** the two routes (`entitypage.go`), the registrations on the plugin wrapper, and the checks of a data request: the
+  range defaults to the last day and is at most 400 days, `maxPoints` defaults to 500 and is from 2 to 5000, `from` and `to`
+  are epoch seconds or RFC 3339, `tz` is an IANA name, and a request takes at most 30 seconds. Failures answer with a
+  generic message; the text of the failure is logged.
+- **Entity ids contain slashes** (an id begins with the path of the plugin's package), so a link has to escape them: the router
+  matches `%2F` as part of one segment and gives the handler the id as it was, and a raw slash is a 404. `EntityPath` does it.
+  A reverse proxy that decodes `%2F` before it forwards would break the links; none is known to be in use.
+- **A detail renderer is found like a list renderer,** by the type a view value points to (a renderer is registered for a struct,
+  and the view holds a pointer to one), which is why the lookup in core and in `basicwebui` dereferences it.
+- **`basicwebui`:** `RenderDetail`, with a template of its own, `detail_layout`, which calls the shared layout. It must not be called
+  "layout": the template engine finds a template's entry point by name and caches it by name, so a second template with the
+  list's name would have been served the list's page. The page is made whole before anything is written, so a failing
+  renderer gives an error page and not half of a page.
+- **The environment plugin:** the `climate` data source (temperature, and humidity if any reading has it) for both hosted kinds,
+  registered by type; detail renderers for both, which draw the card and then what the page adds (so far a link to the data as
+  JSON: the chart is step 5); and the card's title links to the page when `HasDetailPage` is set, which it is for the entities
+  the plugin hosts and not for copies mirrored from another node. The entity keeps the history repo it is given (even when
+  it does not restore from it) so that the source can reach it. The source returns the stored rows when they are no more than
+  `maxPoints`, and otherwise average buckets (the smallest step of 1m, 5m, 15m, 1h, 6h or 1d that fits, by calendar day in the
+  requested zone for a day, and fixed 24 hour buckets when the zone is the server's, which has no name a database can use).
+  The plugin's `Stop` cancels the queries that are running and waits for them, and a query is not started once it has begun.
+- **Not done:** the chart (step 5); the thermostat's own sources (setpoints and the state strip); and a data source for
+  netmon. Nothing has run against a real database or in a browser.
 
 ### 3.8 Graphs (front end)
 
@@ -662,6 +694,7 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    change), which changes the shape of the data the totals are computed from.
 4. Detail renderers (`RegisterEntityDetailRenderer`), the `/entity/{id}` route and the title link (3.6), and the data
    endpoint with the by-type data source registration and its goroutine flow (3.7), in core and the SPI.
+   **Done (not yet released),** with the `climate` source and page for the thermometers; see "Built for step 4" in 3.7.
 5. The chart component; the thermometer entity page with temperature and humidity on dual axes; the thermostat page
    with its state strip and runtime totals.
 
