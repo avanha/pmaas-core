@@ -253,7 +253,12 @@ and refreshes a window that ends now at an interval that depends on the range (a
 thermometer page declares temperature (left, blue) and humidity (right, orange). A series that says `convert: temperature` is
 Celsius from the server, and the chart has a °C / °F pair of links (Celsius until the browser chooses, kept in its storage); the
 endpoint always sends Celsius. Every scale gets five equal, round steps and every axis has a tick on each, so the right axis's
-ticks land on the left axis's grid lines (uPlot's per-axis `splits` and a scale `range` function). The script is plain ES5 like `page.js`, and its logic is
+ticks land on the left axis's grid lines (uPlot's per-axis `splits` and a scale `range` function).
+
+A wireless thermometer's page has a second chart, of the battery level (left, blue, %) and the signal strength (right, orange, dBm),
+from a second source, `signal`, which is registered for wireless thermometers only: a thermostat has no battery or radio. The
+sources share one query (raw rows, then buckets when they would be too many) and differ in the columns they name; a column that
+no row has a value for is left out. The script is plain ES5 like `page.js`, and its logic is
 tested in node (`js_test/chart_test.js`). uPlot's own drawing was not run in a browser by the tests.
 
 ### 3.8 Graphs (front end)
