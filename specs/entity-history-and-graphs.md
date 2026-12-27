@@ -503,8 +503,15 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    `WithBackgroundRestore` for the month's daily totals, which nothing waits for); dblog's reader lets 2 of them run at
    once, 1 of those background ones, so a foreground restore always has a place and the rest of the read pool is for
    pages. A query waits for its place within the caller's own time limit.
-   **Still to do in netmon:** the interface address-change fallback from Transitions for rows that predate the marker
-   columns, and a check against a real database.
+   **Address-change fallback (done, not yet released):** when the restored row has no address change time (it predates the
+   columns), the restore takes it from `Transitions` of the address field: the time of the last row whose value differed
+   from the one before, searched back `common.MarkerLookback` (30 days, shared with the host's reachability markers).
+   Only the missing time is looked up, and a failure or no change in the window leaves it unknown ("Never") without
+   failing the restore. Once the interface runs, its first row stores the time, so this only matters for the first run
+   after the upgrade. Two limits: an address unchanged for longer than the window shows as unknown until it changes; and
+   an interface with a mixed IPv4 and IPv6 list can show the upgrade as its last change, because the corrected sort
+   order stores the list in a different order than before.
+   **Still to do in netmon:** a check against a real database.
 3. **Thermometers and thermostats:** restore (the day's high/low by replay, 3.5), then thermostat
    heating and cooling (3.13).
 4. Renderer variants, the `/entity/{id}` route, and the data endpoint with the provider registration.
