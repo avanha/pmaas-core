@@ -180,15 +180,30 @@ makes any range start work, and costs a few rows an hour.
   - The wait ends as soon as the restore completes, or fails (database down: go live immediately), or a bounded
     time runs out (default about 10 seconds, a setting), measured from the entity's start. A restore that arrives
     after the time ran out is discarded with a warning.
-  - **The gate exists only when a restore can happen** *(decided)*. There is no gate, so no wait, when: the entity is
-    not `HistoryAwareTrackable` (or its plugin has no history support); its tracking is off (`TrackingMode` 0, for
-    example the unnamed devices, which dblog never tracks and never hands a repo); or no history provider is
-    configured. The entity knows the first two itself. The third needs core to say whether a history provider is
-    configured. The plugin list is fixed in the assembly's config before any plugin starts, so the answer is static.
-    **(verify)** how the SPI can expose it (for example an interface that a history provider plugin implements, and a
-    container call to ask).
-  - When a provider is configured, the bounded time is only a backstop. The wait also ends as soon as the restore
-    completes or fails, or dblog says it will not provide a repo for the entity (a `SetHistoryRepo(nil)`).
+  - **The gate exists only when a restore can happen** *(decided; implemented)*. There is no gate, so no wait, when:
+    the entity is not `HistoryAwareTrackable` (or its plugin has no history support); its tracking is off
+    (`TrackingMode` 0, for example the unnamed devices, which dblog never tracks and never hands a repo); or no
+    history provider is configured. The entity knows the first two itself. For the third, core says whether a
+    history provider is declared: the provider plugin calls `container.DeclareHistoryProvider()` in `Init`, and an
+    entity plugin asks `container.HistoryProviderDeclared()` when it registers its entities, which is after every
+    plugin's `Init` has run, so the answer is final by then.
+  - **A plugin must not rely on a start delay.** Registering an entity does not hand it a repo at once: dblog sees the
+    registration event on its own goroutine and calls `SetHistoryRepo` some time later, which can be after the
+    plugin's first scan if the plugin has no start delay (netmon happens to have a 10 to 55 second one, but nothing
+    requires a plugin to). So an entity that can be given a repo calls `Expect()` on its
+    `tracking.RestoreCoordinator` when it registers, if a provider is declared. Live tracking then waits for the repo
+    to arrive and the restore to finish, up to the bounded time, whenever it starts. An entity that never expects
+    (no provider declared) is not held back.
+  - The wait ends as soon as the restore completes or fails, or the provider says there will be no repo: dblog calls
+    `SetHistoryRepo(nil)` for a history-aware entity it will not serve (no reader, no time field, a bad schema), and a
+    plugin does the same for an entity whose registration failed. The bounded time is a backstop for a provider that
+    never answers, for example one that is slow to start: a repo that arrives after live tracking started is not
+    restored from.
+  - **No separate lifecycle phase is needed.** A phase after `Start` ("all plugins started, now begin tracking") would
+    make the arrival time deterministic, but it would give every plugin a new callback to implement and would need core
+    to know when the asynchronous event dispatch had drained. Expect, decline and the timeout give the same guarantee
+    for the entities that ask for it, without touching the plugins that do not. Reconsider if a plugin needs something
+    else to be settled at start, not just history.
   - Implement the gate once, as a small helper in `pmaas-spi/tracking`: a channel that is closed when the restore
     ends, with a wait that has a timeout. Closing never blocks and any number of waiters can use it, which also
     removes the hazard below.
@@ -474,10 +489,9 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    known-flags mask with gaps as empty slots; the dash and the gap in the interface template and `RenderRateGraph`;
    `tracking.RestoreCoordinator` replacing the load channel, so a hung restore cannot block the plugin goroutine.
    Decisions made while doing it: a restore does not restore `LastUpdateTime` (it is the process's own poll time, and
-   restoring it would make dblog write a duplicate row and the entity look polled); the gate is created only when the
-   history repo has arrived by the first scan, which the existing 10 to 55 second start delay makes the normal case, so
-   no core signal for "history provider configured" is needed; the wait for a host and its interfaces shares one 10
-   second limit; the month restore uses `Range` (raw) with only the four traffic fields.
+   restoring it would make dblog write a duplicate row and the entity look polled); a plugin expects a repo when it registers
+   an entity, if core says a history provider is declared (see 3.9), so netmon's 10 to 55 second start delay is not
+   relied on; the wait for a host and its interfaces shares one 10 second limit; the month restore uses `Range` (raw) with only the four traffic fields.
    **Still to do in netmon:** the run record (restart markers), the restore limiter, the interface address-change
    fallback from Transitions for rows that predate the marker columns, and a check against a real database.
 3. **Thermometers and thermostats:** restore (the day's high/low by replay, 3.5), then thermostat

@@ -234,6 +234,14 @@ func (ca *containerAdapter) ProvideRootStatusHandler(handlerFunc spi.RootStatusH
 	return ca.pmaas.provideRootStatusHandler(handlerFunc, ca.target.Config.MenuPriority)
 }
 
+func (ca *containerAdapter) DeclareHistoryProvider() {
+	ca.pmaas.historyProviderDeclared.Store(true)
+}
+
+func (ca *containerAdapter) HistoryProviderDeclared() bool {
+	return ca.pmaas.historyProviderDeclared.Load()
+}
+
 // Logger and LogController make the container a logging.Provider.
 var _ logging.Provider = (*containerAdapter)(nil)
 

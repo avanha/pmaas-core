@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,6 +70,10 @@ type PMAAS struct {
 	// plugin has finished starting (see internalRun). Like menuEntries, it's only ever written while
 	// plugins are being initialized/started sequentially, so no locking is needed here.
 	tlsCertificateProvider func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+
+	// historyProviderDeclared is set when a plugin declares itself a history provider, during Init, which completes for
+	// every plugin before any is started. It is atomic because plugins read it from their own goroutines.
+	historyProviderDeclared atomic.Bool
 
 	// rootStatusHandler is set by at most one plugin's ProvideRootStatusHandler call, during
 	// Init or Start, under the same timing/locking reasoning as tlsCertificateProvider above.
