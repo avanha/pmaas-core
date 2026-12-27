@@ -200,7 +200,7 @@ sequenceDiagram
     C->>P: ask: run the source with the entity (a closure on the plugin's mailbox)
     Note over P: Runs on the plugin goroutine. Reads the entity's<br/>repo handle and facts, starts the worker, returns the channel.
     P->>W: StartDataQuery: start the tracked worker with the request's context
-    P-->>C: the result channel (capacity 1); the plugin goroutine is free
+    P-->>C: the result channel (capacity 1), the plugin goroutine is free
     W->>R: Range(table, fields, from, to, bucket)
     R->>R: wait for a place in the read pool
     R->>D: bucketed SELECT
