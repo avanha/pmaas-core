@@ -467,6 +467,19 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
 2. **Netmon first** (its restore support is incomplete). Its state was read and is described in 3.16. Implement
    restore for the host (reachability and its event markers) and the interfaces (the hour of rate history, the month's
    daily totals, the address-change times), and fix the load gating.
+   **Done so far in netmon (not yet released):** host restore (reachability, uptime, ping results, event markers, with the
+   reachability markers derived from Transitions for rows that predate them); interface restore (state, address
+   markers, the last hour of the rate ring, then the month's daily totals in the background and added to the live
+   ones); the shared delta rule in `internal/traffic`; host uptime and link speed stored on interface rows; the ring's
+   known-flags mask with gaps as empty slots; the dash and the gap in the interface template and `RenderRateGraph`;
+   `tracking.RestoreCoordinator` replacing the load channel, so a hung restore cannot block the plugin goroutine.
+   Decisions made while doing it: a restore does not restore `LastUpdateTime` (it is the process's own poll time, and
+   restoring it would make dblog write a duplicate row and the entity look polled); the gate is created only when the
+   history repo has arrived by the first scan, which the existing 10 to 55 second start delay makes the normal case, so
+   no core signal for "history provider configured" is needed; the wait for a host and its interfaces shares one 10
+   second limit; the month restore uses `Range` (raw) with only the four traffic fields.
+   **Still to do in netmon:** the run record (restart markers), the restore limiter, the interface address-change
+   fallback from Transitions for rows that predate the marker columns, and a check against a real database.
 3. **Thermometers and thermostats:** restore (the day's high/low by replay, 3.5), then thermostat
    heating and cooling (3.13).
 4. Renderer variants, the `/entity/{id}` route, and the data endpoint with the provider registration.
