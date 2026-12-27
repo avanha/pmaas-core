@@ -280,7 +280,45 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   2. Log on change: implement push tracking in dblog (`ModePush` exists in the SPI, and dblog has a TODO for it),
      so each status change is a row with its own time. **(verify)** that the Nest plugin delivers status changes as
      they happen and not only on its own polling.
-  Decide when this phase starts.
+  **Decided (Nest thermostats): log on change (option 2).** The Nest plugin receives its updates by cloud pubsub, so
+  they are pushed. Notes from reading the code: dblog ignores `ModePush` today (a TODO), and the Nest entity already
+  declares it, so only the environment plugin's re-hosted thermostat is recorded, polled every 5 minutes. A message is
+  applied to the Nest entity with Google's event timestamp, and the full state is broadcast only if something changed,
+  one event per message. The decisions:
+  - **Only the re-hosted entity records.** It has the restore, the `HvacStatusSince` marker and the page. The Nest
+    entity's own tracking config becomes untracked, so a device is not logged twice.
+  - **The producer hints the mode.** The re-hosted entity's tracking config is built when it registers, from a hint
+    the producer gives: an optional interface in the environment SPI saying whether it reports by push or by poll.
+    It is metadata about how updates arrive, not part of the state. Without it, the default is polling every 5
+    minutes. Nest says push; the Bluetooth thermometers can opt in later.
+  - **Debounce in dblog.** The entity only signals that its tracked data changed; dblog coalesces the signals per
+    entity, with a trailing window (default 2 seconds) and a maximum wait (default 10 seconds) so a steady stream cannot
+    hold a row back for ever, both overridable per entity in the tracking config. The row is a snapshot of the whole
+    state when it is written, so messages that arrive close together become one row. Its time is the entity's own
+    update time (Google's timestamp), so the debounce delays the write and not the recorded time of an edge.
+  - **The signal is a handle dblog hands to the entity**, as it hands the history repo: payload-free, thread-safe and
+    never blocking (a "something changed" flag, not a closure into dblog's state). It is not sent over the event bus,
+    which routes through the single global dispatch goroutine and needs a new event type, since none of the existing
+    events covers a change of the tracked data. The entity signals only after it is live, so nothing is signaled while
+    its updates are held for the restore. The cost is a new optional interface on the entity, and a rule that the
+    signal must stay non-blocking. The event bus remains the alternative if that rule proves hard to keep.
+  - **Every debounced change is a row at first.** Temperature and humidity arrive on the same stream and probably change
+    far more often than the HVAC state does. A cap for sensor-only changes (for example at most one row in 5 minutes,
+    with state, setpoint, mode and connectivity changes written at once) is held back until the data shows it is
+    needed. It would be declared with a field option in the `track` tag, and dblog would compare the last written
+    values of those fields.
+  - **The checkpoint still applies**: the writer writes a full row at least once an hour.
+  - **A gap in the rows no longer means "no data".** With rows written on change, readers treat them as a step
+    function: a row holds until the next one. "No data" comes from the run record (a restart or crash ends the
+    knowledge) and from connectivity, which is itself logged when it changes. The state strip and the totals must be
+    built that way.
+  - **To measure the rate first,** the thermostat row carries `UpdateCount`: the number of state updates the entity
+    has applied since the process started, counting the one that seeded it at registration. It is ever increasing, not
+    restored, and starts again at every restart; the difference between two rows is the number of updates the later
+    row covers. It is written with the current 5-minute rows (done, not yet released), so the rate is known before push
+    tracking is built. It counts the updates the environment plugin receives, which for Nest are the messages that
+    changed something (Nest drops the others before broadcasting); a count of every pubsub message would need a
+    counter in the Nest plugin.
 
 ### 3.14 Writing rows: keep one row per poll *(decided)*
 
