@@ -117,8 +117,8 @@ makes any range start work, and costs a few rows an hour.
   (`PollIntervalSeconds: 300`), so a day is about 288 rows and no aggregation is pushed to the database for this.
   Today's update logic stamps each extreme, and the day rollover, with the current time; replay needs it to take the
   sample's own time.
-- **Wireless thermometers and thermostats** keep the same day extremes, so they restore the same way **(verify)** that
-  all three kinds share the update logic. The thermostat's event markers (3.15) restore with as-of.
+- **Wireless thermometers and thermostats** keep the same day extremes, so they restore the same way (verified: all three
+  kinds share the update logic). The thermostat's event markers (3.15) restore with as-of.
 - **Netmon host and interfaces:** not plain replay. See 3.16 for what the code does and the restore plan.
 
 ### 3.6 Entity page and renderer variants
@@ -522,6 +522,31 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    **Still to do in netmon:** a check against a real database.
 3. **Thermometers and thermostats:** restore (the day's high/low by replay, 3.5), then thermostat
    heating and cooling (3.13).
+   **Restore (done, not yet released):** the environment plugin's wireless thermometers and thermostats (the two kinds that
+   are tracked; remote-mirrored copies and unnamed devices are not) share `thermometer.Thermometer`, so they share the
+   update logic **(verified)**. Registration calls `ExpectHistory` when a provider is declared and the entity is tracked,
+   before `RegisterEntity`, and `StopExpectingHistory` if registration fails. Live updates are **held, not dropped**,
+   because `ProcessNewState` runs on the plugin goroutine and must not block: the entity keeps each update with the time
+   it was received (up to 1,000, oldest dropped first) and applies them in order after the restore. A goroutine waits
+   on `RestoreCoordinator.StartLive` (10 seconds from registration) and enqueues "go live" on the plugin goroutine when
+   it returns, which is behind the apply of the restore, so the order is restore, then held updates. The restore reads
+   the day's rows (`Samples` from local midnight; about 288 rows) off the plugin goroutine and replays them through
+   `applySensorData` with each row's own time, which recovers the extremes and when they happened, and the last row
+   becomes the current reading, with its real time. Battery and RSSI come from the last row. Events are not published
+   for replayed rows. Because the restored reading was stored already, `Data()` reports **no update time** until a live
+   reading arrives, so dblog's poll skips it; otherwise a sensor that went quiet would have its last reading written
+   again at every poll. A tracked sensor's `HasHumidity` is rebuilt by a `RestoreFn`, since humidity is stored as NULL
+   when there is none. If a day has no rows, nothing is restored and the card waits for the first live reading, as
+   before.
+   **Thermostat marker (done):** `HvacStatusSince`, a new `onchange,nullable` column, is the exact time the status last
+   changed as the entity saw it. A change stamps the time the update was received; the first status ever seen stamps
+   nothing (unknown, stored as NULL) since when it began is not known. It is restored from the stored column (carried
+   forward by the reader), else from the first of the newest rows that have the current status, else from the last
+   `Transitions` of `HvacStatus` within 30 days, else left unknown. It is not part of the portable state the plugin
+   announces to other nodes, so a mirrored thermostat does not have it.
+   **Still to do for step 3:** the heating and cooling totals are derived by the page's data provider (step 4), so there is
+   nothing more to build for them in the entity; what remains is the accuracy decision in 3.13 (poll interval or log on
+   change), which changes the shape of the data the totals are computed from.
 4. Renderer variants, the `/entity/{id}` route, and the data endpoint with the provider registration.
 5. The chart component; the thermometer entity page with temperature and humidity on dual axes; the thermostat page
    with its state strip and runtime totals.
