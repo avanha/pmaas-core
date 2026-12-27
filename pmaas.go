@@ -434,6 +434,10 @@ func (pmaas *PMAAS) startHttpServer() (*pmaashttp.HttpServer, error) {
 	httpServer := pmaashttp.NewHttpServer(pmaas.logRegistry.Logger("core.http"), pmaas.config.HttpPort)
 	httpServer.RegisterPluginHandlers(pmaas.plugins)
 
+	for pattern, handler := range pmaas.entityRoutes() {
+		httpServer.Handle(pattern, handler)
+	}
+
 	if pmaas.tlsCertificateProvider != nil {
 		httpServer.SetTLSCertificateProvider(pmaas.tlsCertificateProvider)
 	}
@@ -641,6 +645,33 @@ func (pmaas *PMAAS) getEntityRenderer(_ *plugins.PluginWrapper, entityType refle
 	}
 
 	// Use the factory we found
+	return makeEntityRenderer(rendererFactory)
+}
+
+// getEntityDetailRenderer finds the detail renderer of a type of view value, and says whether there is one. Unlike a list
+// renderer, there is no generic one to fall back to: a type with no detail renderer has no page.
+func (pmaas *PMAAS) getEntityDetailRenderer(entityType reflect.Type) (spi.EntityRenderer, bool, error) {
+	var rendererFactory spi.EntityRendererFactory
+
+	for _, plugin := range pmaas.plugins {
+		for _, registration := range plugin.EntityDetailRenderers {
+			if entityType.AssignableTo(registration.EntityType) {
+				rendererFactory = registration.RendererFactory
+			}
+		}
+	}
+
+	if rendererFactory == nil {
+		return spi.EntityRenderer{}, false, nil
+	}
+
+	renderer, err := makeEntityRenderer(rendererFactory)
+
+	return renderer, err == nil, err
+}
+
+// makeEntityRenderer calls a renderer factory, and gives the renderer a RenderFunc if it has only a streaming one.
+func makeEntityRenderer(rendererFactory spi.EntityRendererFactory) (spi.EntityRenderer, error) {
 	renderer, err := rendererFactory()
 
 	if err != nil {

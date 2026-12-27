@@ -37,6 +37,12 @@ func NewHttpServer(log *slog.Logger, port int) *HttpServer {
 	return httpServer
 }
 
+// Handle adds a route of the server's own, with a pattern in the form ServeMux takes (a method and a path, with wildcards). Must be
+// called before Start.
+func (hs *HttpServer) Handle(pattern string, handler http.HandlerFunc) {
+	hs.mux.HandleFunc(pattern, handler)
+}
+
 // SetRootHandler overrides the server's default root ("/") page with handler. Must be called
 // before Start. If never called, "/" serves defaultRootHandler instead.
 func (hs *HttpServer) SetRootHandler(handler http.HandlerFunc) {

@@ -124,6 +124,25 @@ func (ca *containerAdapter) RegisterEntityRenderer(entityType reflect.Type, rend
 	ca.target.EntityRenderers = append(ca.target.EntityRenderers, registration)
 }
 
+func (ca *containerAdapter) RegisterEntityDetailRenderer(entityType reflect.Type, rendererFactory spi.EntityRendererFactory) {
+	ca.target.EntityDetailRenderers = append(ca.target.EntityDetailRenderers, plugins.EntityRendererRegistration{
+		EntityType:      entityType,
+		RendererFactory: rendererFactory,
+	})
+}
+
+func (ca *containerAdapter) GetEntityDetailRenderer(entityType reflect.Type) (spi.EntityRenderer, bool, error) {
+	return ca.pmaas.getEntityDetailRenderer(entityType)
+}
+
+func (ca *containerAdapter) RegisterEntityDataSource(entityType reflect.Type, name string, source spi.EntityDataSourceFunc) {
+	ca.target.EntityDataSources = append(ca.target.EntityDataSources, plugins.EntityDataSourceRegistration{
+		EntityType: entityType,
+		Name:       name,
+		Source:     source,
+	})
+}
+
 func (ca *containerAdapter) RenderList(w http.ResponseWriter, r *http.Request, options spi.RenderListOptions, items []interface{}) {
 	ca.pmaas.renderList(ca.target, w, r, options, items)
 }

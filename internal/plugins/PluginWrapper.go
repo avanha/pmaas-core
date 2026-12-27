@@ -15,11 +15,18 @@ import (
 )
 
 type PluginWrapper struct {
-	server           pmaasserver.PmaasServer
-	Config           *config.PluginConfig
-	Instance         spi.IPMAASPlugin
-	HttpHandlers     []HttpHandlerRegistration
-	EntityRenderers  []EntityRendererRegistration
+	server          pmaasserver.PmaasServer
+	Config          *config.PluginConfig
+	Instance        spi.IPMAASPlugin
+	HttpHandlers    []HttpHandlerRegistration
+	EntityRenderers []EntityRendererRegistration
+
+	// EntityDetailRenderers are the renderers of the pages of entities, by the type of the entity's view value, and EntityDataSources
+	// the data sources of the pages' charts, by entity type. Like EntityRenderers they are registered while the plugin initializes, and
+	// only read once it has.
+	EntityDetailRenderers []EntityRendererRegistration
+	EntityDataSources     []EntityDataSourceRegistration
+
 	StaticContentDir string
 	ContentFS        fs.FS
 	PluginType       reflect.Type
