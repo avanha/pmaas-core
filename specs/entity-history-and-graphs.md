@@ -281,21 +281,29 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
      so each status change is a row with its own time. **(verify)** that the Nest plugin delivers status changes as
      they happen and not only on its own polling.
   **Decided (Nest thermostats): log on change (option 2).** The Nest plugin receives its updates by cloud pubsub, so
-  they are pushed. Notes from reading the code: dblog ignores `ModePush` today (a TODO), and the Nest entity already
-  declares it, so only the environment plugin's re-hosted thermostat is recorded, polled every 5 minutes. A message is
-  applied to the Nest entity with Google's event timestamp, and the full state is broadcast only if something changed,
-  one event per message. The decisions:
+  they are pushed. Notes from reading the code: dblog ignored `ModePush` (a TODO), and the stub the Nest plugin hands
+  out is not a `Trackable`, so the Nest entity itself was never tracked: only the environment plugin's re-hosted
+  thermostat is recorded, polled every 5 minutes. A pubsub message, or a poll (every poll interval, up to an hour),
+  is applied to the Nest entity with Google's timestamp or the poll time. `lww.Register.Set` accepts any value whose
+  timestamp is newer, whether or not the value changed, so **every message and every poll is broadcast** as a state
+  change, one event each, and the entity's `LastUpdateTime` means "last heard", not "last changed". (An earlier note
+  here said Nest drops unchanged messages before broadcasting; that was wrong.) The decisions:
   - **Only the re-hosted entity records.** It has the restore, the `HvacStatusSince` marker and the page. The Nest
-    entity's own tracking config becomes untracked, so a device is not logged twice.
-  - **The producer hints the mode.** The re-hosted entity's tracking config is built when it registers, from a hint
-    the producer gives: an optional interface in the environment SPI saying whether it reports by push or by poll.
-    It is metadata about how updates arrive, not part of the state. Without it, the default is polling every 5
-    minutes. Nest says push; the Bluetooth thermometers can opt in later.
-  - **Debounce in dblog.** The entity only signals that its tracked data changed; dblog coalesces the signals per
-    entity, with a trailing window (default 2 seconds) and a maximum wait (default 10 seconds) so a steady stream cannot
-    hold a row back for ever, both overridable per entity in the tracking config. The row is a snapshot of the whole
-    state when it is written, so messages that arrive close together become one row. Its time is the entity's own
-    update time (Google's timestamp), so the debounce delays the write and not the recorded time of an edge.
+    entity's own tracking config is explicitly empty, so a device is not logged twice if its stub ever becomes
+    trackable.
+  - **The producer hints the mode** *(done, not yet released)*. The re-hosted entity's tracking config is built when it
+    registers, from a hint the producer's stub gives: the optional `environment.ITrackingModeHint`, whose
+    `TrackingMode()` returns `tracking.ModePush` or `ModePoll`. It is metadata about how updates arrive, not part of
+    the state. Without it, the default is polling every 5 minutes. The Nest stub says push; the Bluetooth thermometers
+    can opt in later. It applies to wireless thermometers as well as thermostats.
+  - **Debounce in dblog** *(done, not yet released)*. The entity only signals that its tracked data changed; the
+    push loop of dblog's poller task coalesces the signals per entity, with a trailing window (default 2 seconds) and a
+    maximum wait (default 10 seconds) so a steady stream cannot hold a row back for ever. Both are settings of the
+    dblog plugin (`PushDebounce`, `PushMaxWait`) and can be overridden per entity in its tracking config. The row is a
+    snapshot of the whole state when it is written, so messages that arrive close together become one row. Its time is
+    the entity's own update time (Google's timestamp), so the debounce delays the write and not the recorded time of an
+    edge. A first row is written soon after tracking starts, since what an entity signaled before that is gone; an
+    entity with no data yet (still restoring) is skipped, and signals when it has some.
   - **The signal is a handle dblog hands to the entity**, as it hands the history repo: payload-free, thread-safe and
     never blocking (a "something changed" flag, not a closure into dblog's state). It is not sent over the event bus,
     which routes through the single global dispatch goroutine and needs a new event type, since none of the existing
@@ -312,13 +320,18 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
     function: a row holds until the next one. "No data" comes from the run record (a restart or crash ends the
     knowledge) and from connectivity, which is itself logged when it changes. The state strip and the totals must be
     built that way.
+  - **No heartbeat** *(decided)*. A row at least every 5 minutes was considered, to keep gaps meaningful, and dropped.
+    A row stamped with the time it was written says that PMAAS held the state, not that the device was heard, so it
+    would keep rows flowing while the stream was silent, which hides the gap it was meant to reveal; a row with the
+    entity's own time repeats the time, and the reader drops rows with the same time as the one before. The Nest poll
+    already produces an update, so a row, at least once per poll interval. `UpdateCount`, connectivity and the run
+    record say what a gap means. Revisit with the measured update rate: a shorter Nest poll interval is the simplest
+    way to bound a gap.
   - **To measure the rate first,** the thermostat row carries `UpdateCount`: the number of state updates the entity
     has applied since the process started, counting the one that seeded it at registration. It is ever increasing, not
     restored, and starts again at every restart; the difference between two rows is the number of updates the later
-    row covers. It is written with the current 5-minute rows (done, not yet released), so the rate is known before push
-    tracking is built. It counts the updates the environment plugin receives, which for Nest are the messages that
-    changed something (Nest drops the others before broadcasting); a count of every pubsub message would need a
-    counter in the Nest plugin.
+    row covers. It is written with the rows (done, not yet released). It counts the updates the environment plugin
+    receives, which for Nest is every pubsub message and every poll, changed or not.
 
 ### 3.14 Writing rows: keep one row per poll *(decided)*
 
