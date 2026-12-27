@@ -492,8 +492,19 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    restoring it would make dblog write a duplicate row and the entity look polled); a plugin expects a repo when it registers
    an entity, if core says a history provider is declared (see 3.9), so netmon's 10 to 55 second start delay is not
    relied on; the wait for a host and its interfaces shares one 10 second limit; the month restore uses `Range` (raw) with only the four traffic fields.
-   **Still to do in netmon:** the run record (restart markers), the restore limiter, the interface address-change
-   fallback from Transitions for rows that predate the marker columns, and a check against a real database.
+   **Run record and restore limiter (done, not yet released):** dblog writes the run record to the table `pmaas_run`:
+   append-only rows `(RunId, Event, EventTime)`, a `start` row when dblog starts and a `stop` row at a clean stop, through
+   the same writer and retry queue as the samples, so a start that could not be stored is stored later. The stop is
+   written before the writers' context is canceled (a stop waits at most 3 seconds). The time of a run is dblog's start
+   time, which is a few seconds after the process started; core does not hand plugins its own start time, and the
+   difference does not matter for marking restarts. A start with no stop is a run that ended uncleanly, or is still
+   going; it ended no later than the next start. `TrackableHistoryRepo.Runs(ctx, from, to)` returns the runs that overlap
+   a range. The limiter (3.10): entities mark restore queries through the context (`tracking.WithRestore`, and
+   `WithBackgroundRestore` for the month's daily totals, which nothing waits for); dblog's reader lets 2 of them run at
+   once, 1 of those background ones, so a foreground restore always has a place and the rest of the read pool is for
+   pages. A query waits for its place within the caller's own time limit.
+   **Still to do in netmon:** the interface address-change fallback from Transitions for rows that predate the marker
+   columns, and a check against a real database.
 3. **Thermometers and thermostats:** restore (the day's high/low by replay, 3.5), then thermostat
    heating and cooling (3.13).
 4. Renderer variants, the `/entity/{id}` route, and the data endpoint with the provider registration.
