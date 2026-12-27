@@ -503,6 +503,14 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    `WithBackgroundRestore` for the month's daily totals, which nothing waits for); dblog's reader lets 2 of them run at
    once, 1 of those background ones, so a foreground restore always has a place and the rest of the read pool is for
    pages. A query waits for its place within the caller's own time limit.
+   **Columns the table does not have yet (found on the first real run):** the writer adds the columns a newer version of an
+   entity declares when it first sees the table, which can be after the entity has asked for its history, so the first
+   restore after an upgrade selected columns that did not exist ("column ... does not exist", 42703) and the entities went
+   live without one. The reader now treats that failure as "the table lacks some columns": it asks the database for the
+   table's columns, builds the query from the entity restricted to them, and retries once. A missing field reads as its zero
+   value, or as `ErrNoData` when it is the field asked for; a table with none of the columns, or without the time column,
+   is `ErrNoData`. The restricted entity is remembered for 30 seconds and then the full one is tried again, so a table the
+   writer has since fixed is read in full. A table that has every column costs nothing extra.
    **Address-change fallback (done, not yet released):** when the restored row has no address change time (it predates the
    columns), the restore takes it from `Transitions` of the address field: the time of the last row whose value differed
    from the one before, searched back `common.MarkerLookback` (30 days, shared with the host's reachability markers).
