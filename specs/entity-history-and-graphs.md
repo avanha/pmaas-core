@@ -829,10 +829,29 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    table, a signal chart (battery and RSSI), and the battery block (level, last renewal, drain, and the time left from a
    discharge curve, 3.13). The thermostat page: climate chart with the setpoints, mode and eco, the heating and cooling strip and
    the eco strip, runtime totals, and a "now" block. Values are carried across buckets with no row, up to a limit (3.11).
-6. **Netmon pages (next, not started).** Netmon registers no detail renderer and no data sources yet. The host page first: ping
-   round-trip chart and packet loss, a reachability strip, and the current state and event markers. The host's interfaces are
-   shown on their parent host's page and not on pages of their own (their traffic rate from the raw counters, using the delta
-   rule in `internal/traffic`, and their daily totals). Then outage bands on the round-trip chart (3.12).
+6. **Netmon pages (built, not yet released).** The host page and the charts of its interfaces. Netmon gave its hosts no view,
+   and the core finds a detail renderer by the type of an entity's view value, so each host now has a view whose value is the
+   same `hostWithInterfaces` the list route draws (the interfaces carry their entity ids). Hosts are in no group, so the view
+   adds nothing to the groups pages. The page: a "now" block (reachability and since when, uptime, loss, round trip time, the
+   last down and partial loss times), the ping chart (average, lowest and highest round trip in milliseconds, loss on the right
+   axis), a reachability strip with its legend, and for each interface its card, a traffic chart and a table of days. Interfaces
+   have no pages of their own; their data comes from sources registered for `NetworkInterfaceType`, which the host page asks
+   for by the interface's id.
+   - **Host sources:** `current` (the live state, read on the plugin goroutine), `ping` (zero round trip is a gap: no reply),
+     `state` (the strip, from the shared `timeline` package: up, down, and no data where reachability was unknown or nothing was
+     heard for three poll intervals, which is the server not running).
+   - **Interface sources:** `traffic` (megabits per second in and out) and `interface_daily` (bytes a day). The counters are
+     cumulative, so the rate between two samples is found with the delta rule in `internal/traffic` (wrap, restart by the stored
+     host uptime, the link speed cap). A range with more rows than the requester can use is read as the last row of each bucket,
+     with the time of that row (`LastUpdateTime`), so the elapsed time is the real one. Samples more than a gap apart
+     (three polls, or a bucket and two polls) are not compared: the traffic between them is spread over a time in which there
+     may have been none, so it is a gap in the chart and not a rate. A restart inside a bucket undercounts that bucket by what
+     passed before the restart. Counters are not carried forward across empty buckets.
+   - **Shared code.** The strip logic is `pmaas-spi/timeline` (the thermostats' strips use it too, with an offline exclusion), and
+     the series query, bucket choice and response conversion are `pmaas-spi/datasource`.
+   - **Left for later:** auto-scaling the rate axis to Kbps and Gbps (the chart shows megabits), a period summary and a daily
+     table for the host's ping, outage bands on the ping chart (3.12), errors and discards, and moving the detail page's CSS,
+     which netmon copied from the environment plugin, to one shared place.
 
 ## 5. Decisions so far
 
