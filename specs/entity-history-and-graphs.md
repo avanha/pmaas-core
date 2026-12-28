@@ -856,9 +856,23 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
      cap rejects it when the speed is known); the counters in use are 64-bit. Counters are not carried forward across empty buckets.
    - **Shared code.** The strip logic is `pmaas-spi/timeline` (the thermostats' strips use it too, with an offline exclusion), and
      the series query, bucket choice and response conversion are `pmaas-spi/datasource`.
-   - **Left for later:** auto-scaling the rate axis to Kbps and Gbps (the chart shows megabits), a period summary and a daily
-     table for the host's ping, outage bands on the ping chart (3.12), errors and discards, and moving the detail page's CSS,
-     which netmon copied from the environment plugin, to one shared place.
+   - **Interface block of the page:** its details (MAC, addresses, speed, last address change), a "Now" table (the rate, and month
+     to date, which is the restore-backed value of the card, exact for the calendar month), a table for the selected period (data,
+     errors and discards, sent and received; the `interface_totals` source adds up the counters' increase between the last rows of
+     buckets, reading a bucket again as rows when a counter went below the last one before it), the traffic chart with a legend, a
+     strip of address changes, and the table of days. The address changes are fixed-width marks, not segments: a new optional
+     `Labels` list on a data response carries the new addresses, and the `markers` panel of the chart script draws them. Traffic
+     in a period counts what moved while the server was not recording, which the chart can only show as a gap.
+   - **Units and axes:** the traffic source answers in bits per second, and a series marked `convert: "bits"` is shown in the
+     largest of bps, Kbps, Mbps and Gbps that its scale reaches, so the unit follows the range in view. A chart that sets
+     `data-fit-axes` picks the number of steps of its axes (4 to 8, 5 unless another is clearly tighter) that leaves the least of the
+     plot empty; the traffic charts do, the others are as they were. The speed shown is the SNMP ifSpeed, which stops at 4294967295
+     and is shown as "At least 4.3 Gbps"; the high-speed field is not read yet.
+   - **Strips with long ranges:** the timeline reads a range with more rows than it can read row by row as buckets, with the first
+     and last row of each, held until the last plus the hold time. Only a gap shorter than a bucket is missed.
+   - **Left for later:** a period summary and a daily table for the host's ping, outage bands on the ping chart (3.12), reading
+     the high-speed field for links above 4.29 Gbps, a "By month" table, and moving the detail page's CSS, which netmon copied from
+     the environment plugin, to one shared place.
 
 ## 5. Decisions so far
 
