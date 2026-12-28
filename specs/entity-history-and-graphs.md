@@ -471,6 +471,27 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
     row covers. It is written with the rows (done, not yet released). It counts the updates the environment plugin
     receives, which for Nest is every pubsub message and every poll, changed or not.
 
+**Built for the thermostat page** *(not yet released)*. The page is the thermometer's (3.7) plus:
+
+- **Setpoints on the chart.** The thermostat's `climate` source adds `heat_setpoint` and `cool_setpoint`: dashed step lines (red and
+  teal) on the temperature's scale, in the chosen unit. They are stored on change, so a bucket answers with its last value. A mode
+  that does not use a setpoint has none, and **a setpoint of zero is a gap**: zero means the producer has not reported it (as after a
+  restart, or in eco mode, when the device reports none). The writer now stores NULL for it, and the source treats the zeros already
+  stored the same way.
+- **Now:** what the system is doing and since when, the setpoints, and the connection and since when (from `Thermostat.Live()`).
+- **A strip** of what the HVAC did over the window (`state` source): a row for each stretch, with its start, its end and its state
+  (0 off, 1 heating, 2 cooling, empty for no data), drawn as colored divs as wide as their share of the window, with a title on each.
+  It is not a uPlot chart, so it works in old browsers; its margins match the chart's axes, so it sits under the plot.
+- **Totals** (`runtime` source): heating, cooling and off time of the window, and the time observed, which the page shows as "observed
+  of range".
+- **What "observed" leaves out.** Both sources come from one timeline: the `HvacStatus` transitions of the window, each state held
+  until the next, cut to the time in which the server was running (the run record; a run that ended in a crash is taken to have ended
+  when the last thing was recorded, which is no later than the start of the next) and the thermostat was not offline (the
+  `Connectivity` transitions). Anything else is no data: before the first known status, a stopped server, an offline thermostat.
+  Without a run record the server is taken to have run all the time. A range with more than 5000 status changes is refused.
+- **Accuracy** is that of the rows: with push tracking (3.13), a change is recorded with its own time. Before that, rows were every five
+  minutes, and the totals of those days are estimates good to that.
+
 ### 3.14 Writing rows: keep one row per poll *(decided)*
 
 - Today dblog inserts a row on every tick when `LastUpdateTime` is non-zero, even if nothing changed, so a silent
