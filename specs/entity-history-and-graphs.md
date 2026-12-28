@@ -504,11 +504,18 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   It is not a uPlot chart, so it works in old browsers; its margins match the chart's axes, so it sits under the plot.
 - **Totals** (`runtime` source): heating, cooling and off time of the window, and the time observed, which the page shows as "observed
   of range".
-- **What "observed" leaves out.** Both sources come from one timeline: the `HvacStatus` transitions of the window, each state held
-  until the next, cut to the time in which the server was running (the run record; a run that ended in a crash is taken to have ended
-  when the last thing was recorded, which is no later than the start of the next) and the thermostat was not offline (the
-  `Connectivity` transitions). Anything else is no data: before the first known status, a stopped server, an offline thermostat.
-  Without a run record the server is taken to have run all the time. A range with more than 5000 status changes is refused.
+- **Eco mode** (`eco` source): a second strip under the HVAC's, with a thin line between them, of when eco mode was on. Its rows are
+  those of the `state` source (start, end, state, 0 not eco, 1 eco, empty for no data), built the same way from the `EcoMode`
+  transitions: `OFF` is not eco, any other mode is eco (`MANUAL_ECO` is the one seen), and a blank one is not known. The strip
+  names its own states (`data-states` and `data-names` on its element), and the legend has a key for eco. A thermostat in eco
+  reports no setpoint, which is why the setpoint lines have gaps then.
+- **What "observed" leaves out.** The strips and the totals come from one timeline: the transitions of the field in the window, each
+  state held until the next, cut to the time in which the status is known and the thermostat was not offline (the `Connectivity`
+  transitions). The status is known from each row of the history, for as long as the carry-forward limit (3.11, 75 minutes) after it,
+  and from the newest row before the window into it. Anything else is no data: before the first known status, a silence longer than
+  that, an offline thermostat. A silence is the server not running or the connection lost, as when the Google token expired; the rows
+  are all it needs. It replaces the first version, which cut the timeline to the run record, and so showed no data for everything
+  before the run record began. A range with more than 5000 changes of the field, or 20000 rows, is refused.
 - **The two entity types cannot be told apart by the core.** `entities.WirelessThermometer` and `entities.Thermostat` are interfaces
   with the same methods, so each is assignable to the other, and the core takes the first registration of a source name that an
   entity's type fits. Every source is therefore registered under both types, and finds the kind of the entity it is asked about
