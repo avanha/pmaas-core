@@ -533,7 +533,9 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   at 20, always too long, against 19, 14, 5 and 2 for the curve. `batteryCurve` in `battery.go` has the days to reach each level, and
   the days left from it, every five percent, interpolated: the medians of the seven batteries that ran from full to empty (184 to 283
   days, median 212; one was Patio, outdoors) and of the days left from each level of a few more that ran part of it.
-  `scripts/batterycurve.py` finds it again from the database as more batteries finish. Scaling the curve by how fast the battery has
+  `scripts/batterycurve.py` finds it again from the database as more batteries finish, and with `--backtest` tests it, leaving each
+  battery out of the curve that predicts it. The estimates are derived data and are not stored: any estimate of the past can be
+  rebuilt from the stored levels, so a change to the estimator is checked against the history at any time. Scaling the curve by how fast the battery has
   run so far was tried and was worse at high levels, so is not done.
 - **A battery that is not draining like the curve says it is** has no time left, only a note (the `battery_no_estimate` column, whose value is the reason; the page words it, and the same note says there is not enough history when there are no days to estimate from, so the page never shows an empty block where an estimate would be): when its age (since the renewal, or
   since the start of a history that begins at 95 percent or more) is over 1.5 times what the curve has for its level, plus 30 days.
