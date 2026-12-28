@@ -489,6 +489,13 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   when the last thing was recorded, which is no later than the start of the next) and the thermostat was not offline (the
   `Connectivity` transitions). Anything else is no data: before the first known status, a stopped server, an offline thermostat.
   Without a run record the server is taken to have run all the time. A range with more than 5000 status changes is refused.
+- **The two entity types cannot be told apart by the core.** `entities.WirelessThermometer` and `entities.Thermostat` are interfaces
+  with the same methods, so each is assignable to the other, and the core takes the first registration of a source name that an
+  entity's type fits. Every source is therefore registered under both types, and finds the kind of the entity it is asked about
+  (a type switch on the hosted entity) and answers for that kind, or says there is no such source. (Registering a source for one type
+  gave a thermostat the wireless thermometer's: a period query for RSSI, which a thermostat does not have, and no setpoints.)
+- **The battery level** is that of the newest sample. The changes of the last 120 days are read up to 2000; a list cut off at that is
+  the oldest changes, which can be of another battery, so there is then no estimate and no renewal time, only the level.
 - **Accuracy** is that of the rows: with push tracking (3.13), a change is recorded with its own time. Before that, rows were every five
   minutes, and the totals of those days are estimates good to that.
 
