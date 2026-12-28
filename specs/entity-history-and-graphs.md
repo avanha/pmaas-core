@@ -860,7 +860,7 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
      to date, which is the restore-backed value of the card, exact for the calendar month), a table for the selected period (data,
      errors and discards, sent and received; the `interface_totals` source adds up the counters' increase between the last rows of
      buckets, reading a bucket again as rows when a counter went below the last one before it), the traffic chart with a legend, a
-     strip of address changes, and a bar chart of days (received and sent side by side, over the middle of each day, in the unit of 1024 that suits the bars in view; a series of the chart script marked `style: "bars"` and `convert: "bytes"`, with the chart marked `data-day-bars`; the range is the page's, so a short one has one or two bars). The address changes are fixed-width marks, not segments: a new optional
+     strip of address changes, and a bar chart of days (received and sent side by side, over the middle of each day, in the unit of 1024 that suits the bars in view; a series of the chart script marked `style: "bars"` and `convert: "bytes"`, with the chart marked `data-day-bars`; the range is the page's, so a short one, of three days or less, has the table of days instead: a `pmaas-switch` of the chart script shows its `data-view="short"` side or its `data-view="long"` side by the length of the window, and loads only the side it shows). The address changes are fixed-width marks, not segments: a new optional
      `Labels` list on a data response carries the new addresses, and the `markers` panel of the chart script draws them. Traffic
      in a period counts what moved while the server was not recording, which the chart can only show as a gap.
    - **Units and axes:** the traffic source answers in bits per second, and a series marked `convert: "bits"` is shown in the
@@ -912,3 +912,8 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
 - Whether the wireless thermometers, the thermometers and the thermostats share the same extremes logic (3.5).
 - The read pool size, restore limit, restore wait and query timeouts are proposals (3.9, 3.10); settle them when
   implementing.
+
+
+### The environment page's days
+
+The "By day" block of an environment detail page is a `pmaas-switch` as well: the table of days for a window of three days or less (the default 24 hours has one or two rows), and a chart of days for a longer one. The daily source (`daily`) has, for a thermostat, four more columns: `heating_pct` and `cooling_pct`, the time of each as a share of the whole calendar day in the request's zone (23 to 25 hours around a clock change; today is a share of the whole day, so that a bar has one meaning across the chart), and `heating_seconds` and `cooling_seconds`. The time comes from the HVAC timeline (`timeline.Build`), so the time offline or unknown is in neither; a day with none of it observed has no value. A range with more changes than the timeline allows has the days without these columns and not an error. The chart has a slot of the day for each of the temperature, the humidity, the heating and the cooling (two for a thermometer): the temperature and the humidity are a bar from the lowest to the highest with a tick at the average (series styles `range` and `tick`, with the lowest a `hidden` series), and the heating and the cooling are bars from zero (`bars`, with `slot` and `slots`) with a `note` column, so that the tooltip says "Heating: 22% (5 h 12 m)".
