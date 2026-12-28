@@ -845,8 +845,15 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
      host uptime, the link speed cap). A range with more rows than the requester can use is read as the last row of each bucket,
      with the time of that row (`LastUpdateTime`), so the elapsed time is the real one. Samples more than a gap apart
      (three polls, or a bucket and two polls) are not compared: the traffic between them is spread over a time in which there
-     may have been none, so it is a gap in the chart and not a rate. A restart inside a bucket undercounts that bucket by what
-     passed before the restart. Counters are not carried forward across empty buckets.
+     may have been none, so it is a gap in the chart and not a rate. A restart inside a bucket of the traffic chart undercounts that
+     bucket by what passed before the restart, a dip of one point. The daily totals are not left that way, since they are read as
+     numbers: the daily query also reads the lowest counters of each day, and a day in which a counter went below the last one of
+     the day before (a counter only goes up unless it started again, so this finds a reset whether or not the host's uptime was
+     stored, which it was not before the column was added) is read again as rows and added up pair by pair
+     (`traffic.Total`), which counts what moved before the reset as well. A day that cannot be added up (too many rows) is not
+     known, and not a low number. Only reset days cost the extra query. A drop in a counter that has never been above 32 bits
+     is read by the delta rule as a wrap, so on a small counter with no uptime a reset looks like a large delta (the link speed
+     cap rejects it when the speed is known); the counters in use are 64-bit. Counters are not carried forward across empty buckets.
    - **Shared code.** The strip logic is `pmaas-spi/timeline` (the thermostats' strips use it too, with an offline exclusion), and
      the series query, bucket choice and response conversion are `pmaas-spi/datasource`.
    - **Left for later:** auto-scaling the rate axis to Kbps and Gbps (the chart shows megabits), a period summary and a daily
