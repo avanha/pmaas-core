@@ -860,7 +860,7 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
      to date, which is the restore-backed value of the card, exact for the calendar month), a table for the selected period (data,
      errors and discards, sent and received; the `interface_totals` source adds up the counters' increase between the last rows of
      buckets, reading a bucket again as rows when a counter went below the last one before it), the traffic chart with a legend, a
-     strip of address changes, and the table of days. The address changes are fixed-width marks, not segments: a new optional
+     strip of address changes, and a bar chart of days (received and sent side by side, over the middle of each day, in the unit of 1024 that suits the bars in view; a series of the chart script marked `style: "bars"` and `convert: "bytes"`, with the chart marked `data-day-bars`; the range is the page's, so a short one has one or two bars). The address changes are fixed-width marks, not segments: a new optional
      `Labels` list on a data response carries the new addresses, and the `markers` panel of the chart script draws them. Traffic
      in a period counts what moved while the server was not recording, which the chart can only show as a gap.
    - **Units and axes:** the traffic source answers in bits per second, and a series marked `convert: "bits"` is shown in the
