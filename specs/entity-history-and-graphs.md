@@ -278,7 +278,7 @@ range), and the table of days is a row for each day. Nothing needs an extension 
 - `daily`: a row for each calendar day of the window (in the server's zone, or fixed 24 hours without a named zone) with the low,
   average and high of temperature and humidity. The page shows it newest first.
 - `battery` (wireless only): from the transitions of `BatteryLevel` in the last 120 days. The level, when it was last renewed (the
-  last time the level rose), and an estimate of the drain and the time left from a least-squares line through the levels since then,
+  last time the level rose by ten points or more; a smaller rise is a wobble), and an estimate of the drain and the time left from a least-squares line through the levels since then,
   made only with at least three changes over at least a week and a level that is falling, and not above ten years. Refreshed hourly;
   the page says "estimated".
 
