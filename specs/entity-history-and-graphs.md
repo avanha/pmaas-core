@@ -372,9 +372,14 @@ convert the temperatures of the panels as well as the charts.
 - **Aggregate by kind of field:** gauges (temperature, humidity, RSSI) average, and may also return min and max so a
   graph can show a band that does not hide spikes; stateful fields (battery, status) take the last value; counters
   (netmon bytes) become rates using the shared reset rule (3.16), computed by the netmon provider.
-- An **empty bucket is null**, and the chart breaks the line there. The exception is an entity tracked by its changes
-  (push, 3.13): it writes no row while nothing changes, so an empty bucket there is a quiet stretch and not a stretch
-  without data. See "Quiet buckets" in 3.13.
+- An **empty bucket is null**, and the chart breaks the line there, unless the entity sets a **carry-forward limit**
+  (`tracking.Config.CarryForwardLimit`, set by the producer's registration, zero by default): an entity that writes a
+  row only when something changes (push, 3.13) has rows further apart than a fine bucket, so a quiet stretch has empty
+  buckets that are not stretches without data. A bucket with no row then takes the previous value of each column when
+  the newest row that has a value is no older than the limit at the start of the bucket, and is null after that. A
+  count or a sum is never carried. The previous value is looked up before the range too, so a view that starts in a
+  quiet stretch is not blank at its left edge. What is carried is the previous bucket's aggregate (its average, for a
+  gauge), not the last row.
 - When the range holds no more rows than the target, return **the stored rows as they are**, with their real
   timestamps. The chart library places each point on the time axis by its timestamp, so a non-uniform spacing needs
   nothing special.
@@ -460,21 +465,19 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
     function: a row holds until the next one. "No data" comes from the run record (a restart or crash ends the
     knowledge) and from connectivity, which is itself logged when it changes. The state strip and the totals must be
     built that way.
-  - **Quiet buckets** *(done)*. A bucketed range of a push-tracked thermostat (the climate source, with its setpoints)
-    carries the last value of each column across a bucket that has no row at all, so a quiet night is a flat stretch and
-    not a gap in every line. Measured on the thermostats: since push tracking began, rows are 30 to 60 minutes apart
-    overnight, so most 5 and 15 minute buckets are empty (67 of 85 five-minute buckets on one thermostat), while no
-    hourly bucket is, which is why a view of a few days broke and a week did not. A bucket is still a gap when
-    - no value came before it in the range,
-    - the value is more than three hours back (`quietCarryLimit`). The Nest poll writes a row at least once an hour while
-      updates arrive, so a longer silence is a lost connection, such as the Google token that expired and left three
-      days with no rows while the server ran, and the run record cannot see it,
-    - the server was not running, or the thermostat was offline, for any of it (the "observed" spans of the heating
-      timeline), or
-    - it ends after now.
-    A bucket with a row is left as it is, even where one column in it has no value. An entity that is polled is not
-    carried, since a gap in its rows is a real gap. Raw rows (the range fits the requested points) are not touched: the
-    chart joins them with a straight line, which for a step function is a slight misrepresentation, tolerated for now.
+  - **Quiet buckets** *(done)*. A push-tracked entity carries its values forward for up to 75 minutes
+    (`CarryForwardLimit`, 3.11): the Nest plugin polls once an hour, so a row comes at least that often while the
+    connection works, and the 15 minutes beyond is slack for a late poll. A bucketed range then shows the value it had across a quiet stretch, and a gap
+    only after more than that much silence. Measured on the thermostats: since push tracking began, rows are 30 to 60
+    minutes apart overnight, so most 5 and 15 minute buckets are empty (67 of 85 five-minute buckets on one
+    thermostat), while no hourly bucket is, which is why a view of a few days broke and a week did not. Silence longer
+    than the limit is a real gap, such as the Google token that expired and left five days with no rows while the
+    server ran, and that no run record could show. The rule needs nothing but the rows, which matters because the
+    run record only covers the time since it was added. A first version carried values only while the run record said
+    the server was running, and left the earlier history in fragments. A polled entity has no limit unless its
+    registration sets one: its rows are at a steady interval. Raw rows (the range fits the requested points)
+    are not touched: the chart joins them with a straight line, which for a step function is a slight
+    misrepresentation, tolerated for now.
   - **No heartbeat** *(decided)*. A row at least every 5 minutes was considered, to keep gaps meaningful, and dropped.
     A row stamped with the time it was written says that PMAAS held the state, not that the device was heard, so it
     would keep rows flowing while the stream was silent, which hides the gap it was meant to reveal; a row with the
