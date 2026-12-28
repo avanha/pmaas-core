@@ -821,9 +821,18 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
    change), which changes the shape of the data the totals are computed from.
 4. Detail renderers (`RegisterEntityDetailRenderer`), the `/entity/{id}` route and the title link (3.6), and the data
    endpoint with the by-type data source registration and its goroutine flow (3.7), in core and the SPI.
-   **Done (not yet released),** with the `climate` source and page for the thermometers; see "Built for step 4" in 3.7.
+   **Done and released,** with the `climate` source and page for the thermometers; see "Built for step 4" in 3.7.
 5. The chart component; the thermometer entity page with temperature and humidity on dual axes; the thermostat page
    with its state strip and runtime totals.
+   **Done and released.** The chart component (uPlot, vendored, with the range picker, the shared controls and the Celsius or
+   Fahrenheit switch) and the panels of numbers and tables. The wireless thermometer page: climate chart, period stats, daily
+   table, a signal chart (battery and RSSI), and the battery block (level, last renewal, drain, and the time left from a
+   discharge curve, 3.13). The thermostat page: climate chart with the setpoints, mode and eco, the heating and cooling strip and
+   the eco strip, runtime totals, and a "now" block. Values are carried across buckets with no row, up to a limit (3.11).
+6. **Netmon pages (next, not started).** Netmon registers no detail renderer and no data sources yet. The host page first: ping
+   round-trip chart and packet loss, a reachability strip, and the current state and event markers. The host's interfaces are
+   shown on their parent host's page and not on pages of their own (their traffic rate from the raw counters, using the delta
+   rule in `internal/traffic`, and their daily totals). Then outage bands on the round-trip chart (3.12).
 
 ## 5. Decisions so far
 
@@ -853,7 +862,7 @@ adopted, with unknown slots shown by known flags. **Still open:** nothing in the
 - Retention and downsampling of old rows. A thermometer (5-minute poll) writes about 105,000 rows a year and a netmon
   entity (60-second poll) about 525,000, which is fine for PostgreSQL with the index; revisit if the intervals get
   shorter or the entity count grows.
-- Whether non-thermometer entities (netmon interfaces, the thermostats) get entity pages in the first pass.
+- Netmon interfaces do not get pages of their own: their data is shown on the parent host's page *(decided)*. The thermostats have a page.
 - A settings page for the server's time zone, and a browser-side override of the display zone (3.17).
 - Netmon's month of daily totals is the heaviest restore query: about 30 days of 60-second rows, roughly 43,000 rows per
   interface, for every interface at startup. It may not finish within the restore gate's time. Live updates touch only
