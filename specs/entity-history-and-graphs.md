@@ -262,6 +262,30 @@ sources share one query (raw rows, then buckets when they would be too many) and
 no row has a value for is left out. The script is plain ES5 like `page.js`, and its logic is
 tested in node (`js_test/chart_test.js`). uPlot's own drawing was not run in a browser by the tests.
 
+**The detail page of a thermometer (full width, no card for a wireless one; the browser's navigation replaces a Back link).** Besides
+the charts, which share one set of controls (window, previous/next, unit), the page shows numbers. They come from four more sources,
+each answering in the data endpoint's shape: a block of numbers is one row, with a column for each (the row's time is the end of the
+range), and the table of days is a row for each day. Nothing needs an extension of a producer interface.
+
+- `current`: the entity's live state, read on the plugin goroutine from `Thermometer.Live()` (wireless adds battery and RSSI), with
+  no query: the reading and when it was taken, the dew point (Magnus formula, b 17.62, c 243.12; none without a humidity above
+  zero), and today's high and low of temperature and humidity with their times. A thing the entity does not have has no column. The
+  page asks again every 30 seconds, not while the page is hidden.
+- `period`: the high, low and average of the chosen window. One bucketed query (hours; days when the window is over 40 days) of Min,
+  Max, Avg and Count of temperature, humidity and (wireless) RSSI. The extremes are those of the buckets, the average is weighted by
+  each bucket's count, and the time of each temperature or humidity extreme is found with a raw query of just its bucket (the start
+  of the bucket if that fails).
+- `daily`: a row for each calendar day of the window (in the server's zone, or fixed 24 hours without a named zone) with the low,
+  average and high of temperature and humidity. The page shows it newest first.
+- `battery` (wireless only): from the transitions of `BatteryLevel` in the last 120 days. The level, when it was last renewed (the
+  last time the level rose), and an estimate of the drain and the time left from a least-squares line through the levels since then,
+  made only with at least three changes over at least a week and a level that is falling, and not above ten years. Refreshed hourly;
+  the page says "estimated".
+
+In the page, the numbers are elements with `data-stat` (a column) and `data-format`; a block whose stats have no value is hidden. The
+panels of the window (`period`, `daily`) are loaded with the charts; the live ones (`data-refresh`) load themselves. The unit links
+convert the temperatures of the panels as well as the charts.
+
 ### 3.8 Graphs (front end)
 
 - Line and filled-under-line series; **left and right Y axes** so temperature and humidity share a graph.
