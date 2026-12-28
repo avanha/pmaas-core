@@ -277,10 +277,12 @@ range), and the table of days is a row for each day. Nothing needs an extension 
   of the bucket if that fails).
 - `daily`: a row for each calendar day of the window (in the server's zone, or fixed 24 hours without a named zone) with the low,
   average and high of temperature and humidity. The page shows it newest first.
-- `battery` (wireless only): from the transitions of `BatteryLevel` in the last 120 days. The level, when it was last renewed (the
-  last time the level rose by ten points or more; a smaller rise is a wobble), and an estimate of the drain and the time left from a least-squares line through the levels since then,
-  made only with at least three changes over at least a week and a level that is falling, and not above ten years. Refreshed hourly;
-  the page says "estimated".
+- `battery` (wireless only): the last level of each day of the last 400 days (one bucketed query, so a level that wobbles all day is
+  one point a day, and the answer is at most about 400 points whatever the wobble). The level, when it was last renewed (the last
+  time the level rose by ten points or more from one day to the next; a smaller rise is a wobble), the drain (a least-squares line
+  through the last 45 days since then, needing at least four days over a week, and a falling line), and the time left, which comes from
+  the discharge curve (3.13) and not from the drain. A battery older than the 400 days has a level and a drain and no renewal date.
+  Refreshed hourly; the page says "estimated".
 
 In the page, the numbers are elements with `data-stat` (a column) and `data-format`; a block whose stats have no value is hidden. The
 panels of the window (`period`, `daily`) are loaded with the charts; the live ones (`data-refresh`) load themselves. The unit links
@@ -521,8 +523,24 @@ Transitions primitive (3.2). Periods with no rows, such as when PMAAS itself was
   entity's type fits. Every source is therefore registered under both types, and finds the kind of the entity it is asked about
   (a type switch on the hosted entity) and answers for that kind, or says there is no such source. (Registering a source for one type
   gave a thermostat the wireless thermometer's: a period query for RSSI, which a thermostat does not have, and no setpoints.)
-- **The battery level** is that of the newest sample. The changes of the last 120 days are read up to 2000; a list cut off at that is
-  the oldest changes, which can be of another battery, so there is then no estimate and no renewal time, only the level.
+- **The battery level** is that of the newest sample, and the days before it are the last level of each day for 400 days. The first
+  version read the changes of the last 120 days, up to 2000, and gave only the level when the list was cut off. A thermometer whose
+  level wobbles between two values (Master Bedroom changed 5570 times in 120 days, 1527 in the last 30) always cut it off, and one
+  renewed 199 days ago was outside the 120. A level a day is independent of the wobble, and smooths the line the drain is found from.
+- **The time left is read off a discharge curve, not extrapolated.** The alkaline cells drain slowly at first and faster as they empty
+  (0.3 percent a day from 90 to 70, 0.7 at 50, 1.8 at 20), so a line through the recent levels says far too long: tested on each
+  battery that ran down (leave one out, the curve from the others) it was out by 100 days at 80 percent, 145 at 60, 36 at 40 and 14
+  at 20, always too long, against 19, 14, 5 and 2 for the curve. `batteryCurve` in `battery.go` has the days to reach each level, and
+  the days left from it, every five percent, interpolated: the medians of the seven batteries that ran from full to empty (184 to 283
+  days, median 212; one was Patio, outdoors) and of the days left from each level of a few more that ran part of it.
+  `scripts/batterycurve.py` finds it again from the database as more batteries finish. Scaling the curve by how fast the battery has
+  run so far was tried and was worse at high levels, so is not done.
+- **A battery that is not draining like the curve says it is** has no time left, only a note: when its age (since the renewal, or
+  since the start of a history that begins at 95 percent or more) is over 1.5 times what the curve has for its level, plus 30 days.
+  That is lithium, or a rechargeable, which hold a level for months and then fall. A battery that drains faster is not flagged, as
+  cold does that to any cell: Patio, outdoors, is at 58 percent after 91 days in the winter, where the curve has 147, and its
+  estimate is only pessimistic. Its one finished battery (214 days) was ahead of the curve in the winter and on it by the end. The
+  battery type is not configured; when it is, the curve could be by type, and the data to compare them is in the history.
 - **Accuracy** is that of the rows: with push tracking (3.13), a change is recorded with its own time. Before that, rows were every five
   minutes, and the totals of those days are estimates good to that.
 
